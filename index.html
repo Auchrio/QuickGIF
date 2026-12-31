@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Browser-based GIF editor.">
+  <meta name="theme-color" content="#0f1115">
+  <title>QuickGIF</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">QuickGIF</div>
+    <div class="topbar-actions" id="topbarActions" hidden>
+      <button type="button" class="btn" id="openBtn">Open</button>
+      <button type="button" class="btn" id="addTextBtn">Add text</button>
+      <button type="button" class="btn" id="addOverlayBtn">Add GIF/PNG</button>
+      <button type="button" class="btn btn-primary" id="exportBtn">Export GIF</button>
+      <button type="button" class="btn" id="closeBtn" title="Close project" aria-label="Close project">Close</button>
+    </div>
+  </header>
+
+  <main class="empty-state" id="emptyState" tabindex="-1">
+    <div class="empty-box">
+      <p>Drop a GIF or PNG here</p>
+      <div class="empty-actions">
+        <button type="button" class="btn btn-primary" id="emptyOpenBtn">Open file</button>
+      </div>
+    </div>
+  </main>
+
+  <main class="editor" id="editor" hidden>
+    <section class="stage-column">
+      <div class="canvas-viewport" id="canvasViewport">
+        <div class="canvas-shell" id="canvasShell">
+          <canvas id="stageCanvas" aria-label="GIF preview"></canvas>
+          <div class="selection" id="selection" hidden>
+            <span class="handle handle-nw" data-dir="nw" aria-hidden="true"></span>
+            <span class="handle handle-n" data-dir="n" aria-hidden="true"></span>
+            <span class="handle handle-ne" data-dir="ne" aria-hidden="true"></span>
+            <span class="handle handle-e" data-dir="e" aria-hidden="true"></span>
+            <span class="handle handle-se" data-dir="se" aria-hidden="true"></span>
+            <span class="handle handle-s" data-dir="s" aria-hidden="true"></span>
+            <span class="handle handle-sw" data-dir="sw" aria-hidden="true"></span>
+            <span class="handle handle-w" data-dir="w" aria-hidden="true"></span>
+          </div>
+        </div>
+      </div>
+      <div class="playback-bar">
+        <button type="button" class="play-btn" id="playToggle" aria-label="Play" title="Play / pause">
+          <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5Z" fill="currentColor"/></svg>
+          <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5h3v13H8zM13 5.5h3v13h-3z" fill="currentColor"/></svg>
+        </button>
+        <span class="frame-readout" id="frameReadout">Still image</span>
+        <span class="stage-meta" id="stageMeta"></span>
+      </div>
+    </section>
+
+    <aside class="sidebar">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Layers</h2>
+          <span class="count-badge" id="layerCount">1</span>
+        </div>
+        <ul class="layer-list" id="layerList"></ul>
+      </section>
+
+      <section class="panel">
+        <div class="inspector-empty" id="inspectorEmpty">No selection</div>
+
+        <div class="inspector-body" id="textInspector" hidden>
+          <div class="panel-head">
+            <h2>Text</h2>
+          </div>
+          <label class="field">
+            <span>Text</span>
+            <textarea id="propText" rows="3" spellcheck="true"></textarea>
+          </label>
+          <div class="field-row">
+            <label class="field">
+              <span>Text color</span>
+              <input type="color" id="propTextColor" value="#111827">
+            </label>
+            <label class="field">
+              <span>Background</span>
+              <input type="color" id="propBgColor" value="#ffffff">
+            </label>
+          </div>
+          <div class="field">
+            <span>Size</span>
+            <div class="size-row">
+              <input type="range" id="fontSizeRange" min="8" max="300" step="1" value="28" aria-label="Text size">
+              <input type="number" id="fontSizeNumber" min="8" max="300" step="1" value="28" aria-label="Text size in pixels">
+              <span class="unit">px</span>
+            </div>
+          </div>
+          <p class="selection-meta" id="textSelectionMeta"></p>
+          <button type="button" class="btn btn-danger" id="removeTextBtn">Remove</button>
+        </div>
+
+        <div class="inspector-body" id="imageInspector" hidden>
+          <div class="panel-head">
+            <h2>Image</h2>
+          </div>
+          <div class="overlay-summary">
+            <span class="overlay-thumb" id="imageThumb"></span>
+            <div class="overlay-summary-text">
+              <strong id="imageName"></strong>
+              <span id="imageMeta"></span>
+            </div>
+          </div>
+          <p class="selection-meta" id="imageSelectionMeta"></p>
+          <button type="button" class="btn btn-danger" id="removeImageBtn">Remove</button>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <input type="file" id="baseFileInput" accept="image/gif,image/png,.gif,.png" hidden>
+  <input type="file" id="overlayFileInput" accept="image/gif,image/png,.gif,.png" hidden>
+
+  <div class="drop-overlay" id="dropOverlay" hidden>
+    <div class="drop-overlay-card" id="dropTitle">Drop to open</div>
+  </div>
+
+  <div class="busy-overlay" id="busyOverlay" hidden role="alertdialog" aria-modal="true" aria-labelledby="busyTitle">
+    <div class="busy-card">
+      <span class="spinner" aria-hidden="true"></span>
+      <h2 id="busyTitle">Working…</h2>
+      <p id="busyDetail"></p>
+      <div class="progress-track" id="busyProgressTrack" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
+        <span id="busyProgressBar"></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="vendor/gif-libs.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
