@@ -4,9 +4,9 @@ Static browser-based GIF editor built with plain HTML, CSS, and JavaScript. No b
 
 ## Features
 
-- Open, paste, or drop a GIF or PNG as the base image.
+- Open, drop, or paste a GIF/PNG as the base image. Pasting an image URL (for example a Discord GIF link) also works.
 - Add text boxes with a white background. Text boxes can be moved, resized, and edited (text, text color, background color, font size).
-- Add GIF or PNG overlays on top of the base. Animated GIF overlays play, loop, and keep their transparency. Overlays can be moved and resized.
+- Add GIF or PNG overlays on top of the base by file, file drop, clipboard image, or image URL. Animated GIF overlays play, loop, and keep their transparency. Overlays can be moved and resized.
 - Play/pause the animated preview.
 - Export the composition as an animated GIF.
 
@@ -20,7 +20,7 @@ python -m http.server 8000
 
 Then open <http://localhost:8000>.
 
-On the start page, press `Ctrl+V` / `Cmd+V` to paste a GIF or PNG as the base image.
+On the start page, press `Ctrl+V` / `Cmd+V` to paste a GIF/PNG or an image link as the base image.
 
 ## Controls
 
@@ -32,7 +32,8 @@ On the start page, press `Ctrl+V` / `Cmd+V` to paste a GIF or PNG as the base im
 | Edit text | Sidebar text field, or double-click the text box |
 | Move overlay | Drag it, or use arrow keys (1px; `Shift` = 10px) |
 | Resize overlay | Drag any of the eight handles |
-| Add overlay | **Add GIF/PNG**, drop files on the editor, or paste while a base is open |
+| Add overlay | **Add GIF/PNG**, drop files on the editor, or paste an image/link while a base is open |
+| Paste image or image URL | `Ctrl+V` / `Cmd+V`: opens as the base on the start page, or adds as an overlay in an open project |
 | Remove overlay | **Remove**, the layer trash button, or `Delete` / `Backspace` |
 | Deselect | Click empty canvas, click the base layer, or press `Esc` |
 | Play / pause | Button in the bottom bar |
@@ -72,6 +73,7 @@ THIRD_PARTY_NOTICES.md      Licenses for vendored libraries
 ## Limits
 
 - Inputs: GIF (`GIF87a`/`GIF89a`) and PNG (first frame only for APNG).
+- Pasted links must be reachable from the browser and allow cross-origin (CORS) fetching. Discord media links work.
 - Large GIFs are limited by browser canvas memory and processing time.
 - Editor state is not saved across reloads.
 

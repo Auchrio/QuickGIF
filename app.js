@@ -1166,9 +1166,116 @@
     return new File([blob], `${label}.${extension}`, { type: blob.type || 'application/octet-stream' });
   }
 
+  function extractUrlFromText(text) {
+    const match = String(text || '').match(/https?:\/\/[^\s<>"']+/i);
+    if (!match) return null;
+    const cleaned = match[0].replace(/&amp;/gi, '&').replace(/[),.;!?]+$/g, '');
+    try {
+      const url = new URL(cleaned);
+      if (url.protocol === 'http:' || url.protocol === 'https:') return url.href;
+    } catch (error) {
+      return null;
+    }
+    return null;
+  }
+
+  function extractUrlFromClipboard(data) {
+    if (!data) return null;
+
+    const uriList = data.getData('text/uri-list');
+    if (uriList) {
+      for (const line of uriList.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const url = extractUrlFromText(trimmed);
+        if (url) return url;
+      }
+    }
+
+    const plain = data.getData('text/plain');
+    if (plain) {
+      const url = extractUrlFromText(plain);
+      if (url) return url;
+    }
+
+    const html = data.getData('text/html');
+    if (html) {
+      try {
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const link = doc.querySelector('a[href]');
+        if (link) {
+          const url = extractUrlFromText(link.getAttribute('href'));
+          if (url) return url;
+        }
+        const image = doc.querySelector('img[src]');
+        if (image) {
+          const url = extractUrlFromText(image.getAttribute('src'));
+          if (url) return url;
+        }
+      } catch (error) {
+        return null;
+      }
+    }
+
+    return null;
+  }
+
+  function filenameFromUrl(urlString) {
+    try {
+      const url = new URL(urlString);
+      const last = url.pathname.split('/').filter(Boolean).pop();
+      if (last) return decodeURIComponent(last);
+    } catch (error) {
+      // Use the fallback name below.
+    }
+    return 'image';
+  }
+
+  async function fetchImageFileFromUrl(urlString) {
+    let response;
+    try {
+      response = await fetch(urlString, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+    } catch (error) {
+      console.warn('Could not fetch pasted link', error);
+      throw new Error('Could not fetch that link. The server may not allow cross-origin requests.');
+    }
+
+    if (!response.ok) {
+      throw new Error(`Could not fetch that link (HTTP ${response.status}).`);
+    }
+
+    const blob = await response.blob();
+    if (!blob || blob.size === 0) {
+      throw new Error('That link did not return an image.');
+    }
+
+    return new File([blob], filenameFromUrl(urlString), { type: blob.type || 'application/octet-stream' });
+  }
+
+  async function handlePastedLink(url) {
+    if (isBusy()) return;
+
+    state.loading = true;
+    setBusy(true, 'Loading link', 'Fetching image…');
+    let file = null;
+    try {
+      await nextFrame();
+      file = await fetchImageFileFromUrl(url);
+    } catch (error) {
+      console.warn('Pasted link failed', error);
+      showToast(error && error.message ? error.message : 'Could not load that link.', 'error');
+    } finally {
+      state.loading = false;
+      setBusy(false);
+    }
+
+    if (file) await handleIncomingFiles([file]);
+  }
+
   function handlePasteEvent(event) {
     if (isTypingTarget(event.target)) return;
-    const items = event.clipboardData && event.clipboardData.items ? Array.from(event.clipboardData.items) : [];
+    const clipboardData = event.clipboardData;
+    const items = clipboardData && clipboardData.items ? Array.from(clipboardData.items) : [];
     const blobs = [];
     for (const item of items) {
       if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
@@ -1176,11 +1283,20 @@
         if (blob) blobs.push(blob);
       }
     }
-    if (blobs.length === 0) return;
+
+    if (blobs.length > 0) {
+      event.preventDefault();
+      if (isBusy()) return;
+      const files = blobs.map((blob, index) => makeClipboardFile(blob, index));
+      handleIncomingFiles(files);
+      return;
+    }
+
+    const url = extractUrlFromClipboard(clipboardData);
+    if (!url) return;
     event.preventDefault();
     if (isBusy()) return;
-    const files = blobs.map((blob, index) => makeClipboardFile(blob, index));
-    handleIncomingFiles(files);
+    handlePastedLink(url);
   }
 
   // ---------- Export ----------
