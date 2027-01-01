@@ -9,7 +9,20 @@
 
   const { parseGIF, decompressFrames, GIFEncoder, quantize, applyPalette } = GifLib;
 
-  const FONT_FAMILY = '"Segoe UI", "Helvetica Neue", Arial, sans-serif';
+  const DEFAULT_FONT_KEY = 'default';
+  const FONT_STACKS = {
+    default: '"Segoe UI", "Helvetica Neue", Arial, sans-serif',
+    arial: 'Arial, "Helvetica Neue", Helvetica, sans-serif',
+    verdana: 'Verdana, Geneva, sans-serif',
+    tahoma: 'Tahoma, Geneva, sans-serif',
+    trebuchet: '"Trebuchet MS", "Lucida Grande", sans-serif',
+    georgia: 'Georgia, "Times New Roman", serif',
+    times: '"Times New Roman", Times, serif',
+    courier: '"Courier New", Courier, monospace',
+    impact: 'Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif',
+    comic: '"Comic Sans MS", "Comic Sans", cursive',
+    system: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+  };
   const DEFAULT_FONT_WEIGHT = 800;
   const FONT_WEIGHTS = [400, 500, 600, 700, 800, 900];
   const MIN_FONT_SIZE = 4;
@@ -56,12 +69,14 @@
     stageMeta: document.getElementById('stageMeta'),
     layerCount: document.getElementById('layerCount'),
     layerList: document.getElementById('layerList'),
+    projectName: document.getElementById('projectName'),
     canvasBgColor: document.getElementById('canvasBgColor'),
     pickCanvasBgBtn: document.getElementById('pickCanvasBgBtn'),
     inspectorEmpty: document.getElementById('inspectorEmpty'),
     textInspector: document.getElementById('textInspector'),
     imageInspector: document.getElementById('imageInspector'),
     propText: document.getElementById('propText'),
+    propFontFamily: document.getElementById('propFontFamily'),
     propFontWeight: document.getElementById('propFontWeight'),
     propTextColor: document.getElementById('propTextColor'),
     propBgColor: document.getElementById('propBgColor'),
@@ -574,8 +589,18 @@
     return FONT_WEIGHTS.includes(weight) ? weight : DEFAULT_FONT_WEIGHT;
   }
 
-  function textLayoutForSize(ctx, text, width, height, fontSize, fontWeight) {
-    ctx.font = `${fontWeight} ${fontSize}px ${FONT_FAMILY}`;
+  function resolveFontFamilyKey(value) {
+    return typeof value === 'string' && Object.prototype.hasOwnProperty.call(FONT_STACKS, value)
+      ? value
+      : DEFAULT_FONT_KEY;
+  }
+
+  function resolveFontFamily(value) {
+    return FONT_STACKS[resolveFontFamilyKey(value)];
+  }
+
+  function textLayoutForSize(ctx, text, width, height, fontSize, fontWeight, fontFamily) {
+    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
     const pad = Math.min(
       Math.max(2, Math.round(fontSize * 0.25)),
       Math.floor(width / 2),
@@ -596,7 +621,7 @@
     };
   }
 
-  function fitTextToBox(ctx, text, width, height, fontWeight) {
+  function fitTextToBox(ctx, text, width, height, fontWeight, fontFamily) {
     const maxFontSize = Math.max(MIN_FONT_SIZE, Math.floor(height / LINE_HEIGHT));
     let low = MIN_FONT_SIZE;
     let high = maxFontSize;
@@ -604,7 +629,7 @@
 
     while (low <= high) {
       const middle = Math.floor((low + high) / 2);
-      const layout = textLayoutForSize(ctx, text, width, height, middle, fontWeight);
+      const layout = textLayoutForSize(ctx, text, width, height, middle, fontWeight, fontFamily);
       if (layout.fits) {
         best = layout;
         low = middle + 1;
@@ -613,7 +638,7 @@
       }
     }
 
-    return best || textLayoutForSize(ctx, text, width, height, MIN_FONT_SIZE, fontWeight);
+    return best || textLayoutForSize(ctx, text, width, height, MIN_FONT_SIZE, fontWeight, fontFamily);
   }
 
   function drawTextBox(ctx, overlay) {
@@ -635,8 +660,9 @@
     const text = overlay.text ?? '';
     if (text.length > 0) {
       const fontWeight = resolveFontWeight(overlay.fontWeight);
-      const layout = fitTextToBox(ctx, text, width, height, fontWeight);
-      ctx.font = `${fontWeight} ${layout.fontSize}px ${FONT_FAMILY}`;
+      const fontFamily = resolveFontFamily(overlay.fontFamily);
+      const layout = fitTextToBox(ctx, text, width, height, fontWeight, fontFamily);
+      ctx.font = `${fontWeight} ${layout.fontSize}px ${fontFamily}`;
       ctx.fillStyle = overlay.textColor;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -1306,6 +1332,8 @@
 
     if (overlay.type === 'text') {
       dom.propText.value = overlay.text;
+      dom.propFontFamily.value = resolveFontFamilyKey(overlay.fontFamily);
+      dom.propFontFamily.style.fontFamily = resolveFontFamily(overlay.fontFamily);
       dom.propFontWeight.value = String(resolveFontWeight(overlay.fontWeight));
       dom.propTextColor.value = overlay.textColor;
       dom.propBgColor.value = overlay.bgColor;
@@ -1395,6 +1423,7 @@
       text: 'Add text',
       bgColor: '#ffffff',
       textColor: '#000000',
+      fontFamily: DEFAULT_FONT_KEY,
       fontWeight: DEFAULT_FONT_WEIGHT
     };
 
@@ -1446,6 +1475,7 @@
     state.elapsed = 0;
     state.isPlaying = false;
     if (dom.canvasBgColor) dom.canvasBgColor.value = DEFAULT_BACKGROUND;
+    if (dom.projectName) dom.projectName.value = asset.name;
 
     syncCanvasSize();
     dom.emptyState.hidden = true;
@@ -1473,6 +1503,7 @@
     state.padding = { top: 0, right: 0, bottom: 0, left: 0 };
     state.background = DEFAULT_BACKGROUND;
     if (dom.canvasBgColor) dom.canvasBgColor.value = DEFAULT_BACKGROUND;
+    if (dom.projectName) dom.projectName.value = '';
     state.nextOverlayId = 1;
     state.timeline = [];
     state.timelineDuration = 0;
@@ -2395,6 +2426,14 @@
     renderLayerList();
   });
 
+  dom.propFontFamily.addEventListener('change', () => {
+    const overlay = getSelectedOverlay();
+    if (!overlay || overlay.type !== 'text') return;
+    overlay.fontFamily = resolveFontFamilyKey(dom.propFontFamily.value);
+    dom.propFontFamily.style.fontFamily = resolveFontFamily(overlay.fontFamily);
+    renderPreview();
+  });
+
   dom.propFontWeight.addEventListener('change', () => {
     const overlay = getSelectedOverlay();
     if (!overlay || overlay.type !== 'text') return;
@@ -2421,6 +2460,19 @@
     if (!color) return;
     state.background = color;
     renderPreview();
+  });
+
+  dom.projectName.addEventListener('input', () => {
+    if (!state.base) return;
+    const trimmed = dom.projectName.value.trim();
+    state.base.name = trimmed || 'Untitled';
+    document.title = `${state.base.name} — QuickGIF`;
+    renderLayerList();
+  });
+
+  dom.projectName.addEventListener('blur', () => {
+    if (!state.base) return;
+    if (dom.projectName.value.trim() === '') dom.projectName.value = state.base.name;
   });
 
   function normalizeHexColor(value) {

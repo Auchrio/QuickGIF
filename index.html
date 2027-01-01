@@ -6,8 +6,8 @@
   <meta name="description" content="Browser-based GIF editor.">
   <meta name="theme-color" content="#0f1115">
   <title>QuickGIF</title>
-  <link rel="icon" href="favicon.svg?v=20270101b" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=20270101b">
+  <link rel="icon" href="favicon.svg?v=20270101e" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css?v=20270101e">
 </head>
 <body>
   <header class="topbar">
@@ -75,6 +75,16 @@
 
       <section class="panel">
         <div class="panel-head">
+          <h2>GIF</h2>
+        </div>
+        <label class="field">
+          <span>Name</span>
+          <input type="text" id="projectName" maxlength="120" spellcheck="false" autocomplete="off" placeholder="Untitled">
+        </label>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
           <h2>Canvas</h2>
         </div>
         <div class="field">
@@ -98,6 +108,22 @@
           <label class="field">
             <span>Text</span>
             <textarea id="propText" rows="3" spellcheck="true"></textarea>
+          </label>
+          <label class="field">
+            <span>Font</span>
+            <select id="propFontFamily">
+              <option value="default" style='font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;' selected>Default</option>
+              <option value="arial" style='font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;'>Arial</option>
+              <option value="verdana" style='font-family: Verdana, Geneva, sans-serif;'>Verdana</option>
+              <option value="tahoma" style='font-family: Tahoma, Geneva, sans-serif;'>Tahoma</option>
+              <option value="trebuchet" style='font-family: "Trebuchet MS", "Lucida Grande", sans-serif;'>Trebuchet MS</option>
+              <option value="georgia" style='font-family: Georgia, "Times New Roman", serif;'>Georgia</option>
+              <option value="times" style='font-family: "Times New Roman", Times, serif;'>Times New Roman</option>
+              <option value="courier" style='font-family: "Courier New", Courier, monospace;'>Courier New</option>
+              <option value="impact" style='font-family: Impact, Haettenschweiler, "Arial Narrow Bold", sans-serif;'>Impact</option>
+              <option value="comic" style='font-family: "Comic Sans MS", "Comic Sans", cursive;'>Comic Sans MS</option>
+              <option value="system" style='font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;'>System</option>
+            </select>
           </label>
           <label class="field">
             <span>Weight</span>
@@ -192,7 +218,7 @@
 
   <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
 
-  <script src="vendor/gif-libs.min.js?v=20270101b"></script>
-  <script src="app.js?v=20270101b"></script>
+  <script src="vendor/gif-libs.min.js?v=20270101e"></script>
+  <script src="app.js?v=20270101e"></script>
 </body>
 </html>

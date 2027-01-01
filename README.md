@@ -5,13 +5,14 @@ Static browser-based GIF editor built with plain HTML, CSS, and JavaScript. No b
 ## Features
 
 - Open, drop, or paste a GIF, PNG, or MP4 clip as the base media. Pasting a media URL (for example a Discord GIF link, MP4 link, Giphy page link, or Tenor page link) also works.
-- Add text boxes with a white background. Text boxes can be moved, resized, rotated, and edited (text, font weight, text color, background color). Text defaults to black and automatically uses the largest font size that fits the box.
+- Add text boxes with a white background. Text boxes can be moved, resized, rotated, and edited (text, font family, font weight, text color, background color). Text defaults to black and automatically uses the largest font size that fits the box.
 - Text color, text box background, and canvas background controls include an in-app color picker. Click the picker button, then click anywhere on the canvas to sample a color from the current scene.
 - Add GIF, PNG, or MP4 overlays on top of the base by file, file drop, clipboard media, or media URL. Animated GIFs and MP4 clips play, loop, and keep their transparency. Overlays can be moved, resized, and rotated.
 - Extend the canvas with background-colored whitespace by dragging the dot on any edge. The canvas background color defaults to white and is configurable, including a screen color picker.
 - MP4 clips are decoded in the browser, treated as looping GIFs, and have their audio ignored.
 - Play/pause the animated preview.
 - Render the complete composition as an animated GIF and display it on screen so it can be copied or saved directly.
+- Rename the GIF from the sidebar; the name is used for the document title, layer list, and saved filename.
 
 ## Run
 
@@ -31,6 +32,7 @@ On the start page, press `Ctrl+V` / `Cmd+V` to paste a GIF, PNG, MP4, or media l
 | --- | --- |
 | Open base media | **Open** / **Open file**, drop a file on the page, or `Ctrl+V` on the start page |
 | Close project | **Close** in the header (returns to the start page) |
+| Rename GIF | **GIF → Name** in the sidebar |
 | Add text box | **Add text** |
 | Edit text | Sidebar text field, or double-click the text box |
 | Move overlay | Drag it, or use arrow keys (1px; `Shift` = 10px) |
