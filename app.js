@@ -22,6 +22,7 @@
   const MP4_MAX_SIDE = 480;
   const DEFAULT_BACKGROUND = '#ffffff';
   const MAX_CANVAS_SIDE = 4096;
+  const MAX_CLIPBOARD_HTML_BYTES = 8 * 1024 * 1024;
   const TRASH_ICON =
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.9 12h9.2l.9-12M10 11v4.5M14 11v4.5"/></svg>';
 
@@ -1788,7 +1789,35 @@
     if (file) await handleIncomingFiles([file]);
   }
 
-  function handlePasteEvent(event) {
+  function findAnimatedDataUrlInHtml(html) {
+    if (!html) return null;
+    let doc;
+    try {
+      doc = new DOMParser().parseFromString(html, 'text/html');
+    } catch (error) {
+      return null;
+    }
+    for (const element of doc.querySelectorAll('img[src], video[src], source[src]')) {
+      const src = (element.getAttribute('src') || '').trim();
+      const match = /^data:(image\/gif|video\/mp4)(?:;[^,]*)?,/i.exec(src);
+      if (match) return { dataUrl: src, type: match[1].toLowerCase() };
+    }
+    return null;
+  }
+
+  async function clipboardFileFromDataUrl(dataUrl, type) {
+    const response = await fetch(dataUrl);
+    const blob = await response.blob();
+    const normalized = blob.type === type ? blob : new Blob([blob], { type });
+    return makeClipboardFile(normalized, 0);
+  }
+
+  function isAnimatedClipboardBlob(blob) {
+    const mime = (blob.type || '').split(';')[0].toLowerCase();
+    return mime === 'image/gif' || mime === 'video/mp4';
+  }
+
+  async function handlePasteEvent(event) {
     if (isTypingTarget(event.target)) return;
     const clipboardData = event.clipboardData;
     const items = clipboardData && clipboardData.items ? Array.from(clipboardData.items) : [];
@@ -1800,19 +1829,35 @@
       }
     }
 
-    if (blobs.length > 0) {
+    const animatedBlobs = blobs.filter(isAnimatedClipboardBlob);
+    const chosenBlobs = animatedBlobs.length > 0 ? animatedBlobs : blobs;
+    const html = clipboardData ? clipboardData.getData('text/html') : '';
+    const animatedData = findAnimatedDataUrlInHtml(html);
+    if (!animatedData && chosenBlobs.length === 0) {
+      const url = extractUrlFromClipboard(clipboardData);
+      if (!url) return;
       event.preventDefault();
       if (isBusy()) return;
-      const files = blobs.map((blob, index) => makeClipboardFile(blob, index));
-      handleIncomingFiles(files);
+      handlePastedLink(url);
       return;
     }
 
-    const url = extractUrlFromClipboard(clipboardData);
-    if (!url) return;
     event.preventDefault();
     if (isBusy()) return;
-    handlePastedLink(url);
+
+    if (animatedData) {
+      try {
+        const file = await clipboardFileFromDataUrl(animatedData.dataUrl, animatedData.type);
+        await handleIncomingFiles([file]);
+        return;
+      } catch (error) {
+        console.warn('Could not read GIF from pasted HTML', error);
+      }
+    }
+
+    if (chosenBlobs.length > 0) {
+      await handleIncomingFiles(chosenBlobs.map((blob, index) => makeClipboardFile(blob, index)));
+    }
   }
 
   // ---------- Export ----------
@@ -1938,58 +1983,14 @@
     return btoa(binary);
   }
 
-  async function writeGifToClipboard(gifBytes, gifBlob, getPngBlob) {
-    if (!navigator.clipboard || typeof navigator.clipboard.write !== 'function' || typeof ClipboardItem !== 'function') {
-      throw new Error('This browser cannot copy images to the clipboard.');
-    }
-
-    const supports = (type) =>
-      typeof ClipboardItem.supports === 'function' ? ClipboardItem.supports(type) : type === 'image/png';
-
-    if (supports('image/gif')) {
-      try {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/gif': gifBlob })]);
-        return 'gif';
-      } catch (error) {
-        console.warn('Clipboard rejected image/gif', error);
-        if (!supports('image/png')) throw error;
-      }
-    }
-
-    if (!supports('image/png')) {
-      throw new Error('This browser cannot copy images to the clipboard.');
-    }
-
-    const pngBlob = await getPngBlob();
-    if (pngBlob && supports('text/html') && gifBytes.length <= 8 * 1024 * 1024) {
-      try {
-        const html = `<img src="data:image/gif;base64,${bytesToBase64(gifBytes)}" alt="">`;
-        const htmlBlob = new Blob([html], { type: 'text/html' });
-        await navigator.clipboard.write([
-          new ClipboardItem({ 'image/png': pngBlob, 'text/html': htmlBlob })
-        ]);
-        return 'png';
-      } catch (error) {
-        console.warn('Clipboard rejected PNG + HTML, trying PNG only', error);
-      }
-    }
-
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
-    return 'png';
+  function browserSupportsClipboardType(type) {
+    if (typeof ClipboardItem !== 'function') return false;
+    if (typeof ClipboardItem.supports === 'function') return ClipboardItem.supports(type);
+    return type === 'image/png' || type === 'text/html';
   }
 
-  async function copyGif() {
-    if (!state.base || isBusy()) return;
-
-    state.copying = true;
-    dom.copyBtn.disabled = true;
-    const wasPlaying = state.isPlaying;
-    pausePlayback();
-
-    const timeline = state.timeline.map((entry) => ({ start: entry.start, duration: entry.duration }));
+  async function renderGifForClipboard(timeline, width, height, needPng, needHtml) {
     const frameCount = timeline.length;
-    const width = canvasWidth();
-    const height = canvasHeight();
     const exportCanvas = createCanvas(width, height);
     const exportCtx = exportCanvas.getContext('2d', { willReadFrequently: true });
     const encoder = GIFEncoder();
@@ -1998,51 +1999,117 @@
     setBusy(true, 'Preparing GIF', frameCount > 1 ? `Rendering frame 1 of ${frameCount}…` : 'Rendering your image…');
     await nextFrame();
 
-    try {
-      for (let index = 0; index < frameCount; index += 1) {
-        const entry = timeline[index];
-        const time = entry.duration > 0 ? entry.start : 0;
-        exportCtx.clearRect(0, 0, width, height);
-        drawScene(exportCtx, time);
+    for (let index = 0; index < frameCount; index += 1) {
+      const entry = timeline[index];
+      const time = entry.duration > 0 ? entry.start : 0;
+      exportCtx.clearRect(0, 0, width, height);
+      drawScene(exportCtx, time);
 
-        const data = exportCtx.getImageData(0, 0, width, height).data;
-        const encoded = encodeFrameData(data, keyColors);
-        const delay = entry.duration > 0 ? Math.max(20, Math.round(entry.duration / 10) * 10) : 0;
+      const data = exportCtx.getImageData(0, 0, width, height).data;
+      const encoded = encodeFrameData(data, keyColors);
+      const delay = entry.duration > 0 ? Math.max(20, Math.round(entry.duration / 10) * 10) : 0;
 
-        encoder.writeFrame(encoded.index, width, height, {
-          palette: encoded.palette,
-          delay,
-          repeat: 0,
-          transparent: encoded.transparent,
-          transparentIndex: encoded.transparentIndex
-        });
+      encoder.writeFrame(encoded.index, width, height, {
+        palette: encoded.palette,
+        delay,
+        repeat: 0,
+        transparent: encoded.transparent,
+        transparentIndex: encoded.transparentIndex
+      });
 
-        const percent = Math.round(((index + 1) / frameCount) * 100);
-        setBusyProgress(frameCount > 1 ? `Rendering frame ${index + 1} of ${frameCount}…` : 'Finishing up…', percent);
-        if (index < frameCount - 1) await nextFrame();
-      }
+      const percent = Math.round(((index + 1) / frameCount) * 100);
+      setBusyProgress(frameCount > 1 ? `Rendering frame ${index + 1} of ${frameCount}…` : 'Finishing up…', percent);
+      if (index < frameCount - 1) await nextFrame();
+    }
 
-      encoder.finish();
-      const gifBytes = encoder.bytes();
-      const gifBlob = new Blob([gifBytes], { type: 'image/gif' });
-      const getPngBlob = async () => {
-        const first = timeline[0];
-        exportCtx.clearRect(0, 0, width, height);
-        drawScene(exportCtx, first && first.duration > 0 ? first.start : 0);
-        return canvasToBlob(exportCanvas, 'image/png');
-      };
+    encoder.finish();
+    const gifBytes = encoder.bytes();
+    const gifBlob = new Blob([gifBytes], { type: 'image/gif' });
 
-      setBusyProgress('Copying to clipboard…', 100);
-      await nextFrame();
-      const copied = await writeGifToClipboard(gifBytes, gifBlob, getPngBlob);
-      if (copied === 'gif') {
-        showToast('GIF copied to clipboard', 'success');
+    let pngBlob = null;
+    if (needPng) {
+      const first = timeline[0];
+      exportCtx.clearRect(0, 0, width, height);
+      drawScene(exportCtx, first && first.duration > 0 ? first.start : 0);
+      pngBlob = await canvasToBlob(exportCanvas, 'image/png');
+    }
+
+    let htmlBlob = null;
+    let htmlIncludesGif = false;
+    if (needHtml) {
+      if (gifBytes.length <= MAX_CLIPBOARD_HTML_BYTES || !pngBlob) {
+        htmlBlob = new Blob([`<img src="data:image/gif;base64,${bytesToBase64(gifBytes)}" alt="">`], { type: 'text/html' });
+        htmlIncludesGif = true;
       } else {
-        showToast('Copied as PNG — animated GIF clipboard is not supported in this browser.', 'info');
+        const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+        htmlBlob = new Blob([`<img src="data:image/png;base64,${bytesToBase64(pngBytes)}" alt="">`], { type: 'text/html' });
+      }
+    }
+
+    setBusyProgress('Copying to clipboard…', 100);
+    return { gifBlob, pngBlob, htmlBlob, htmlIncludesGif };
+  }
+
+  async function copyGif() {
+    if (!state.base || isBusy()) return;
+    if (!navigator.clipboard || typeof navigator.clipboard.write !== 'function' || typeof ClipboardItem !== 'function') {
+      showToast('This browser cannot copy images to the clipboard.', 'error');
+      return;
+    }
+
+    state.copying = true;
+    dom.copyBtn.disabled = true;
+    const wasPlaying = state.isPlaying;
+    pausePlayback();
+
+    const timeline = state.timeline.map((entry) => ({ start: entry.start, duration: entry.duration }));
+    const width = canvasWidth();
+    const height = canvasHeight();
+    const directGif = browserSupportsClipboardType('image/gif');
+    const usePng = !directGif && browserSupportsClipboardType('image/png');
+    const useHtml = !directGif && browserSupportsClipboardType('text/html');
+
+    if (!directGif && !usePng && !useHtml) {
+      state.copying = false;
+      dom.copyBtn.disabled = false;
+      showToast('This browser cannot copy images to the clipboard.', 'error');
+      if (wasPlaying && state.timelineDuration > 0) startPlayback();
+      return;
+    }
+
+    let encodeError = null;
+    const encoding = (async () => {
+      try {
+        return await renderGifForClipboard(timeline, width, height, usePng, useHtml);
+      } catch (error) {
+        encodeError = error;
+        throw error;
+      }
+    })();
+
+    const parts = {};
+    if (directGif) {
+      parts['image/gif'] = encoding.then((result) => result.gifBlob);
+    } else {
+      if (usePng) parts['image/png'] = encoding.then((result) => result.pngBlob);
+      if (useHtml) parts['text/html'] = encoding.then((result) => result.htmlBlob);
+    }
+
+    try {
+      // Start the clipboard write before encoding finishes so the user gesture is not lost.
+      await navigator.clipboard.write([new ClipboardItem(parts)]);
+      const result = await encoding;
+      if (directGif) {
+        showToast('GIF copied to clipboard', 'success');
+      } else if (result.htmlIncludesGif) {
+        showToast('GIF copied to clipboard — apps that only read bitmaps will paste the first frame.', 'success');
+      } else {
+        showToast('Copied the first frame as PNG — this GIF is too large for an HTML clipboard image.', 'info');
       }
     } catch (error) {
-      console.error('Copy GIF failed', error);
-      showToast(error && error.message ? error.message : 'Could not copy this GIF to the clipboard.', 'error');
+      const failure = encodeError || error;
+      console.error('Copy GIF failed', failure);
+      showToast(failure && failure.message ? failure.message : 'Could not copy this GIF to the clipboard.', 'error');
     } finally {
       state.copying = false;
       dom.copyBtn.disabled = false;

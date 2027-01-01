@@ -55,7 +55,7 @@ Keyboard shortcuts are ignored while typing in an input or textarea.
 - If the base is still and an overlay is animated, the longest animated overlay supplies the output timeline.
 - The canvas background color fills the output, so the copied result is opaque. Overlays keep their transparency over the background.
 - Each frame is quantized to at most 256 colors; exact canvas background, text box, and text colors are preserved.
-- **Copy GIF** writes `image/gif` to the clipboard when the browser supports it. Otherwise it copies a PNG first frame plus an HTML GIF fallback (for rich-text targets) and shows a notice; pasting into apps that only read clipboard bitmaps will yield a static image in that case.
+- **Copy GIF** writes `image/gif` when the browser supports it. Otherwise it writes the animated GIF as an HTML image together with a PNG first-frame fallback. Pasting into QuickGIF (or other rich-image targets) keeps the animation; apps that only read clipboard bitmaps receive the first frame. GIFs above 8 MB fall back to the first frame.
 
 ## Deploy to GitHub Pages
 
@@ -85,7 +85,7 @@ THIRD_PARTY_NOTICES.md      Licenses for vendored libraries
 - MP4 clips are sampled at up to 15 fps, capped at 180 frames, and scaled to at most 480 px on the longest side. Longer clips still loop over their full duration at a lower effective frame rate. Audio is ignored.
 - Pasted links must be reachable from the browser and allow cross-origin (CORS) fetching. Discord media links and Giphy page links work (Giphy pages are resolved to their direct GIF media).
 - Screen color picking uses the EyeDropper API, which requires a supporting browser (Chromium-based) and a secure context (HTTPS or localhost).
-- Animated `image/gif` clipboard writing is not supported by all browsers; see **GIF output behavior** above for the fallback.
+- Animated `image/gif` clipboard writing is not supported by all browsers; see **GIF output behavior** above for the HTML-GIF fallback.
 - Large GIFs are limited by browser canvas memory and processing time.
 - Editor state is not saved across reloads.
 
