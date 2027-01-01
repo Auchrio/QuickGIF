@@ -283,6 +283,13 @@
     }
     const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
     if (bytes.length >= 8 && pngSignature.every((byte, index) => bytes[index] === byte)) return 'png';
+    if (
+      bytes.length >= 12 &&
+      String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) === 'RIFF' &&
+      String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]) === 'WEBP'
+    ) {
+      return 'webp';
+    }
     for (let offset = 4; offset + 4 <= Math.min(bytes.length, 64); offset += 1) {
       if (bytes[offset] === 0x66 && bytes[offset + 1] === 0x74 && bytes[offset + 2] === 0x79 && bytes[offset + 3] === 0x70) {
         return 'mp4';
@@ -360,25 +367,85 @@
     return finalizeAsset({ name, type: 'gif', width, height, frames });
   }
 
-  async function decodePngAsset(bytes, name) {
-    const blob = new Blob([bytes], { type: 'image/png' });
+  async function decodeStillImageAsset(bytes, name, type, label) {
+    const blob = new Blob([bytes], { type: `image/${type}` });
     const url = URL.createObjectURL(blob);
     try {
       const image = await new Promise((resolve, reject) => {
         const img = new Image();
         img.onload = () => resolve(img);
-        img.onerror = () => reject(new Error('This PNG could not be read. It may be corrupted or unsupported.'));
+        img.onerror = () => reject(new Error(`This ${label} could not be read. It may be corrupted or unsupported.`));
         img.src = url;
       });
       const width = image.naturalWidth || image.width;
       const height = image.naturalHeight || image.height;
-      if (!width || !height) throw new Error('This PNG has invalid dimensions.');
+      if (!width || !height) throw new Error(`This ${label} has invalid dimensions.`);
       const canvas = createCanvas(width, height);
       canvas.getContext('2d').drawImage(image, 0, 0);
-      return finalizeAsset({ name, type: 'png', width, height, frames: [{ canvas, delay: 0 }] });
+      return finalizeAsset({ name, type, width, height, frames: [{ canvas, delay: 0 }] });
     } finally {
       URL.revokeObjectURL(url);
     }
+  }
+
+  function decodePngAsset(bytes, name) {
+    return decodeStillImageAsset(bytes, name, 'png', 'PNG');
+  }
+
+  function webpIsAnimated(bytes) {
+    if (bytes.length < 16) return false;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let offset = 12;
+    while (offset + 8 <= bytes.length) {
+      const fourcc = String.fromCharCode(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
+      const size = view.getUint32(offset + 4, true);
+      if (fourcc === 'ANIM' || fourcc === 'ANMF') return true;
+      offset += 8 + size + (size & 1);
+    }
+    return false;
+  }
+
+  async function decodeAnimatedWebpWithImageDecoder(bytes, name) {
+    const decoder = new window.ImageDecoder({ data: bytes, type: 'image/webp' });
+    try {
+      await decoder.tracks.ready;
+      const track = decoder.tracks.selectedTrack;
+      const frameCount = Math.max(1, track && Number.isFinite(track.frameCount) ? track.frameCount : 1);
+      const frames = [];
+      let width = 0;
+      let height = 0;
+
+      for (let index = 0; index < frameCount; index += 1) {
+        const { image } = await decoder.decode({ frameIndex: index });
+        try {
+          width = image.displayWidth;
+          height = image.displayHeight;
+          if (!width || !height) throw new Error('This WebP has invalid dimensions.');
+          const canvas = createCanvas(width, height);
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(image, 0, 0, width, height);
+          const durationMs = Number.isFinite(image.duration) ? image.duration / 1000 : 0;
+          frames.push({ canvas, delay: normalizeDelay(durationMs) });
+        } finally {
+          image.close();
+        }
+      }
+
+      if (frames.length === 0) throw new Error('This WebP does not contain any frames.');
+      return finalizeAsset({ name, type: 'webp', width, height, frames });
+    } finally {
+      decoder.close();
+    }
+  }
+
+  async function decodeWebpAsset(bytes, name) {
+    if (webpIsAnimated(bytes)) {
+      if (typeof window.ImageDecoder !== 'function') {
+        throw new Error('Animated WebP is not supported in this browser. Try a Chromium-based browser.');
+      }
+      return decodeAnimatedWebpWithImageDecoder(bytes, name);
+    }
+    return decodeStillImageAsset(bytes, name, 'webp', 'WebP');
   }
 
   function waitForVideoReady(video) {
@@ -514,11 +581,12 @@
     if (!file) throw new Error('No file was provided.');
     const bytes = new Uint8Array(await file.arrayBuffer());
     const type = sniffImageType(bytes);
-    if (!type) throw new Error('Unsupported file. Please choose a GIF, PNG, or MP4.');
-    const fallbackName = type === 'gif' ? 'image.gif' : type === 'mp4' ? 'video.mp4' : 'image.png';
+    if (!type) throw new Error('Unsupported file. Please choose a GIF, PNG, WebP, or MP4.');
+    const fallbackName = type === 'gif' ? 'image.gif' : type === 'mp4' ? 'video.mp4' : type === 'webp' ? 'image.webp' : 'image.png';
     const name = file.name && file.name.trim() ? file.name.trim() : fallbackName;
     if (type === 'gif') return decodeGifAsset(bytes, name);
     if (type === 'mp4') return decodeMp4Asset(bytes, name, onProgress);
+    if (type === 'webp') return decodeWebpAsset(bytes, name);
     return decodePngAsset(bytes, name);
   }
 
@@ -1192,6 +1260,7 @@
   function assetTypeLabel(asset) {
     if (asset.type === 'gif') return 'GIF';
     if (asset.type === 'mp4') return 'MP4';
+    if (asset.type === 'webp') return 'WebP';
     return 'PNG';
   }
 
@@ -1621,7 +1690,16 @@
   function makeClipboardFile(blob, index) {
     const mime = (blob.type || '').split(';')[0].toLowerCase();
     const isVideo = mime === 'video/mp4';
-    const extension = mime === 'image/gif' ? 'gif' : mime === 'image/png' ? 'png' : isVideo ? 'mp4' : 'img';
+    const extension =
+      mime === 'image/gif'
+        ? 'gif'
+        : mime === 'image/png'
+          ? 'png'
+          : mime === 'image/webp'
+            ? 'webp'
+            : isVideo
+              ? 'mp4'
+              : 'img';
     const name = isVideo ? 'Pasted clip' : 'Pasted image';
     const label = index === 0 ? name : `${name} ${index + 1}`;
     return new File([blob], `${label}.${extension}`, { type: blob.type || 'application/octet-stream' });
@@ -1784,6 +1862,23 @@
     return `https://media.tenor.com/${hash}AAAAC/tenor.gif`;
   }
 
+  function resolveDiscordMediaUrl(urlString) {
+    let url;
+    try {
+      url = new URL(urlString);
+    } catch (error) {
+      return null;
+    }
+    const host = url.hostname.toLowerCase();
+    if (!/(^|\.)discordapp\.(net|com)$/.test(host)) return null;
+    if (!/\.gif$/i.test(url.pathname)) return null;
+    const params = new URLSearchParams(url.search);
+    if ((params.get('format') || '').toLowerCase() === 'gif') return url.href;
+    params.set('format', 'gif');
+    url.search = params.toString();
+    return url.href;
+  }
+
   function extractMediaUrlFromHtml(html, pageUrl) {
     let doc;
     try {
@@ -1821,7 +1916,7 @@
         continue;
       }
       if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
-      if (/\.(?:gif|png|mp4)$/i.test(url.pathname)) return url.href;
+      if (/\.(?:gif|png|webp|mp4)$/i.test(url.pathname)) return url.href;
     }
     return null;
   }
@@ -1895,7 +1990,8 @@
   }
 
   async function fetchImageFileFromUrl(urlString) {
-    const knownMedia = resolveGiphyMediaUrl(urlString) || resolveTenorMediaUrl(urlString);
+    const knownMedia =
+      resolveGiphyMediaUrl(urlString) || resolveTenorMediaUrl(urlString) || resolveDiscordMediaUrl(urlString);
     let result;
     if (knownMedia) {
       try {
@@ -1910,10 +2006,10 @@
     if (isHtmlContentType(result.contentType)) {
       const html = await result.blob.text();
       const mediaUrl = extractMediaUrlFromHtml(html, result.finalUrl || urlString);
-      if (!mediaUrl) throw new Error('That link is a page, but no GIF, PNG, or MP4 was found on it.');
+      if (!mediaUrl) throw new Error('That link is a page, but no GIF, PNG, WebP, or MP4 was found on it.');
       result = await fetchBlobFromUrl(mediaUrl);
       if (isHtmlContentType(result.contentType)) {
-        throw new Error('That link did not lead to a GIF, PNG, or MP4.');
+        throw new Error('That link did not lead to a GIF, PNG, WebP, or MP4.');
       }
     }
 
@@ -1951,7 +2047,7 @@
     }
     for (const element of doc.querySelectorAll('img[src], video[src], source[src]')) {
       const src = (element.getAttribute('src') || '').trim();
-      const match = /^data:(image\/gif|video\/mp4)(?:;[^,]*)?,/i.exec(src);
+      const match = /^data:(image\/gif|image\/webp|video\/mp4)(?:;[^,]*)?,/i.exec(src);
       if (match) return { dataUrl: src, type: match[1].toLowerCase() };
     }
     return null;
@@ -1966,7 +2062,7 @@
 
   function isAnimatedClipboardBlob(blob) {
     const mime = (blob.type || '').split(';')[0].toLowerCase();
-    return mime === 'image/gif' || mime === 'video/mp4';
+    return mime === 'image/gif' || mime === 'image/webp' || mime === 'video/mp4';
   }
 
   async function handlePasteEvent(event) {

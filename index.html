@@ -6,8 +6,8 @@
   <meta name="description" content="Browser-based GIF editor.">
   <meta name="theme-color" content="#0f1115">
   <title>QuickGIF</title>
-  <link rel="icon" href="favicon.svg?v=20270101e" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=20270101e">
+  <link rel="icon" href="favicon.svg?v=20270101g" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css?v=20270101g">
 </head>
 <body>
   <header class="topbar">
@@ -15,7 +15,7 @@
     <div class="topbar-actions" id="topbarActions" hidden>
       <button type="button" class="btn" id="openBtn">Open</button>
       <button type="button" class="btn" id="addTextBtn">Add text</button>
-      <button type="button" class="btn" id="addOverlayBtn">Add GIF/PNG/MP4</button>
+      <button type="button" class="btn" id="addOverlayBtn">Add GIF/PNG/WebP/MP4</button>
       <button type="button" class="btn btn-primary" id="renderBtn">Render</button>
       <button type="button" class="btn" id="closeBtn" title="Close project" aria-label="Close project">Close</button>
     </div>
@@ -23,7 +23,7 @@
 
   <main class="empty-state" id="emptyState" tabindex="-1">
     <div class="empty-box">
-      <p>Drop a GIF, PNG, or MP4 here</p>
+      <p>Drop a GIF, PNG, WebP, or MP4 here</p>
       <div class="empty-actions">
         <button type="button" class="btn btn-primary" id="emptyOpenBtn">Open file</button>
       </div>
@@ -178,8 +178,8 @@
     </aside>
   </main>
 
-  <input type="file" id="baseFileInput" accept="image/gif,image/png,video/mp4,.gif,.png,.mp4" hidden>
-  <input type="file" id="overlayFileInput" accept="image/gif,image/png,video/mp4,.gif,.png,.mp4" hidden>
+  <input type="file" id="baseFileInput" accept="image/gif,image/png,image/webp,video/mp4,.gif,.png,.webp,.mp4" hidden>
+  <input type="file" id="overlayFileInput" accept="image/gif,image/png,image/webp,video/mp4,.gif,.png,.webp,.mp4" hidden>
 
   <div class="drop-overlay" id="dropOverlay" hidden>
     <div class="drop-overlay-card" id="dropTitle">Drop to open</div>
@@ -218,7 +218,7 @@
 
   <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
 
-  <script src="vendor/gif-libs.min.js?v=20270101e"></script>
-  <script src="app.js?v=20270101e"></script>
+  <script src="vendor/gif-libs.min.js?v=20270101g"></script>
+  <script src="app.js?v=20270101g"></script>
 </body>
 </html>
