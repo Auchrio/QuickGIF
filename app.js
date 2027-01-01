@@ -34,7 +34,7 @@
     openBtn: document.getElementById('openBtn'),
     addTextBtn: document.getElementById('addTextBtn'),
     addOverlayBtn: document.getElementById('addOverlayBtn'),
-    copyBtn: document.getElementById('copyBtn'),
+    renderBtn: document.getElementById('renderBtn'),
     closeBtn: document.getElementById('closeBtn'),
     baseFileInput: document.getElementById('baseFileInput'),
     overlayFileInput: document.getElementById('overlayFileInput'),
@@ -70,6 +70,13 @@
     removeImageBtn: document.getElementById('removeImageBtn'),
     dropOverlay: document.getElementById('dropOverlay'),
     dropTitle: document.getElementById('dropTitle'),
+    renderOverlay: document.getElementById('renderOverlay'),
+    renderImage: document.getElementById('renderImage'),
+    renderMeta: document.getElementById('renderMeta'),
+    renderCloseBtn: document.getElementById('renderCloseBtn'),
+    renderMenu: document.getElementById('renderMenu'),
+    renderCopyBtn: document.getElementById('renderCopyBtn'),
+    renderSaveBtn: document.getElementById('renderSaveBtn'),
     busyOverlay: document.getElementById('busyOverlay'),
     busyTitle: document.getElementById('busyTitle'),
     busyDetail: document.getElementById('busyDetail'),
@@ -94,7 +101,11 @@
     playOrigin: 0,
     rafId: 0,
     loading: false,
-    copying: false,
+    rendering: false,
+    renderUrl: '',
+    renderBlob: null,
+    renderBytes: null,
+    renderPngBlob: null,
     drag: null,
     dragDepth: 0
   };
@@ -140,7 +151,7 @@
   }
 
   function isBusy() {
-    return state.loading || state.copying;
+    return state.loading || state.rendering;
   }
 
   function nextFrame() {
@@ -1441,6 +1452,7 @@
   function closeProject() {
     if (!state.base || isBusy()) return;
     if (state.drag) onDragEnd();
+    closeRenderOverlay();
 
     cancelAnimationFrame(state.rafId);
     state.rafId = 0;
@@ -1552,7 +1564,7 @@
 
   async function handleIncomingFiles(fileList) {
     const files = Array.from(fileList || []).filter(Boolean);
-    if (files.length === 0 || isBusy()) return;
+    if (files.length === 0 || isBusy() || !dom.renderOverlay.hidden) return;
 
     if (!state.base) {
       const [first, ...rest] = files;
@@ -1818,7 +1830,7 @@
   }
 
   async function handlePasteEvent(event) {
-    if (isTypingTarget(event.target)) return;
+    if (isTypingTarget(event.target) || !dom.renderOverlay.hidden) return;
     const clipboardData = event.clipboardData;
     const items = clipboardData && clipboardData.items ? Array.from(clipboardData.items) : [];
     const blobs = [];
@@ -1989,130 +2001,202 @@
     return type === 'image/png' || type === 'text/html';
   }
 
-  async function renderGifForClipboard(timeline, width, height, needPng, needHtml) {
+  function closeRenderMenu() {
+    if (dom.renderMenu.hidden) return;
+    dom.renderMenu.hidden = true;
+    dom.renderMenu.style.left = '';
+    dom.renderMenu.style.top = '';
+  }
+
+  function openRenderMenu(clientX, clientY) {
+    if (!state.renderBlob) return;
+    dom.renderMenu.hidden = false;
+    const rect = dom.renderMenu.getBoundingClientRect();
+    const left = clamp(clientX, 8, Math.max(8, window.innerWidth - rect.width - 8));
+    const top = clamp(clientY, 8, Math.max(8, window.innerHeight - rect.height - 8));
+    dom.renderMenu.style.left = `${Math.round(left)}px`;
+    dom.renderMenu.style.top = `${Math.round(top)}px`;
+    dom.renderCopyBtn.focus({ preventScroll: true });
+  }
+
+  function onRenderContextMenu(event) {
+    if (!state.renderBlob) return;
+    event.preventDefault();
+    openRenderMenu(event.clientX, event.clientY);
+  }
+
+  function renderedFilename() {
+    const source = state.base && state.base.name ? state.base.name : 'quickgif';
+    const stem = source.replace(/\.[^.]+$/, '').trim() || 'quickgif';
+    return `${stem}.gif`;
+  }
+
+  function saveRenderedGif() {
+    if (!state.renderBlob || !state.renderUrl) return;
+    closeRenderMenu();
+    const link = document.createElement('a');
+    link.href = state.renderUrl;
+    link.download = renderedFilename();
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
+
+  function onRenderImageDragStart(event) {
+    if (!state.renderBlob || !event.dataTransfer) return;
+    closeRenderMenu();
+    const name = renderedFilename();
+    try {
+      event.dataTransfer.effectAllowed = 'copy';
+      event.dataTransfer.items.add(new File([state.renderBlob], name, { type: 'image/gif' }));
+    } catch (error) {
+      console.warn('Could not add GIF file to drag data', error);
+    }
+    try {
+      event.dataTransfer.setData('DownloadURL', `image/gif:${name}:${state.renderUrl}`);
+    } catch (error) {
+      // DownloadURL is optional.
+    }
+  }
+
+  async function copyRenderedGif() {
+    if (!state.renderBlob) return;
+    closeRenderMenu();
+    if (!navigator.clipboard || typeof navigator.clipboard.write !== 'function' || typeof ClipboardItem !== 'function') {
+      showToast('This browser cannot copy images to the clipboard. Use Save GIF instead.', 'error');
+      return;
+    }
+
+    if (browserSupportsClipboardType('image/gif')) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/gif': state.renderBlob })]);
+        showToast('GIF copied to clipboard', 'success');
+        return;
+      } catch (error) {
+        console.warn('Clipboard rejected image/gif', error);
+      }
+    }
+
+    const usePng = Boolean(state.renderPngBlob) && browserSupportsClipboardType('image/png');
+    const useHtml = Boolean(state.renderBytes)
+      && state.renderBytes.length <= MAX_CLIPBOARD_HTML_BYTES
+      && browserSupportsClipboardType('text/html');
+    if (!usePng && !useHtml) {
+      showToast('Could not copy this GIF. Use Save GIF instead.', 'error');
+      return;
+    }
+
+    const parts = {};
+    if (usePng) parts['image/png'] = state.renderPngBlob;
+    if (useHtml) {
+      parts['text/html'] = new Blob(
+        [`<img src="data:image/gif;base64,${bytesToBase64(state.renderBytes)}" alt="">`],
+        { type: 'text/html' }
+      );
+    }
+
+    try {
+      await navigator.clipboard.write([new ClipboardItem(parts)]);
+      if (useHtml) {
+        showToast('GIF copied — use Save GIF for apps that only accept bitmaps.', 'info');
+      } else {
+        showToast('Copied the first frame as PNG — use Save GIF for the full animation.', 'info');
+      }
+    } catch (error) {
+      console.error('Copy GIF failed', error);
+      showToast('Could not copy this GIF. Use Save GIF instead.', 'error');
+    }
+  }
+
+  function closeRenderOverlay() {
+    if (dom.renderOverlay.hidden) return;
+    closeRenderMenu();
+    dom.renderOverlay.hidden = true;
+    dom.renderImage.removeAttribute('src');
+    if (state.renderUrl) {
+      URL.revokeObjectURL(state.renderUrl);
+      state.renderUrl = '';
+    }
+    state.renderBlob = null;
+    state.renderBytes = null;
+    state.renderPngBlob = null;
+  }
+
+  function showRenderedGif(blob, bytes, pngBlob, info) {
+    if (state.renderUrl) URL.revokeObjectURL(state.renderUrl);
+    state.renderUrl = URL.createObjectURL(blob);
+    state.renderBlob = blob;
+    state.renderBytes = bytes;
+    state.renderPngBlob = pngBlob;
+    dom.renderImage.src = state.renderUrl;
+    dom.renderImage.alt = `Rendered GIF (${info.width} × ${info.height})`;
+    const animation = info.frames > 1 ? `${info.frames} frames · ${formatDuration(info.duration)}` : 'Still image';
+    dom.renderMeta.textContent = `${info.width} × ${info.height} · ${animation}`;
+    closeRenderMenu();
+    dom.renderOverlay.hidden = false;
+    dom.renderCloseBtn.focus({ preventScroll: true });
+  }
+
+  async function renderGifOutput() {
+    if (!state.base || isBusy()) return;
+
+    state.rendering = true;
+    dom.renderBtn.disabled = true;
+    const wasPlaying = state.isPlaying;
+    pausePlayback();
+
+    const timeline = state.timeline.map((entry) => ({ start: entry.start, duration: entry.duration }));
     const frameCount = timeline.length;
+    const width = canvasWidth();
+    const height = canvasHeight();
+    const duration = state.timelineDuration;
     const exportCanvas = createCanvas(width, height);
     const exportCtx = exportCanvas.getContext('2d', { willReadFrequently: true });
     const encoder = GIFEncoder();
     const keyColors = collectKeyColors();
 
-    setBusy(true, 'Preparing GIF', frameCount > 1 ? `Rendering frame 1 of ${frameCount}…` : 'Rendering your image…');
+    setBusy(true, 'Rendering GIF', frameCount > 1 ? `Rendering frame 1 of ${frameCount}…` : 'Rendering your image…');
     await nextFrame();
 
-    for (let index = 0; index < frameCount; index += 1) {
-      const entry = timeline[index];
-      const time = entry.duration > 0 ? entry.start : 0;
-      exportCtx.clearRect(0, 0, width, height);
-      drawScene(exportCtx, time);
+    try {
+      for (let index = 0; index < frameCount; index += 1) {
+        const entry = timeline[index];
+        const time = entry.duration > 0 ? entry.start : 0;
+        exportCtx.clearRect(0, 0, width, height);
+        drawScene(exportCtx, time);
 
-      const data = exportCtx.getImageData(0, 0, width, height).data;
-      const encoded = encodeFrameData(data, keyColors);
-      const delay = entry.duration > 0 ? Math.max(20, Math.round(entry.duration / 10) * 10) : 0;
+        const data = exportCtx.getImageData(0, 0, width, height).data;
+        const encoded = encodeFrameData(data, keyColors);
+        const delay = entry.duration > 0 ? Math.max(20, Math.round(entry.duration / 10) * 10) : 0;
 
-      encoder.writeFrame(encoded.index, width, height, {
-        palette: encoded.palette,
-        delay,
-        repeat: 0,
-        transparent: encoded.transparent,
-        transparentIndex: encoded.transparentIndex
-      });
+        encoder.writeFrame(encoded.index, width, height, {
+          palette: encoded.palette,
+          delay,
+          repeat: 0,
+          transparent: encoded.transparent,
+          transparentIndex: encoded.transparentIndex
+        });
 
-      const percent = Math.round(((index + 1) / frameCount) * 100);
-      setBusyProgress(frameCount > 1 ? `Rendering frame ${index + 1} of ${frameCount}…` : 'Finishing up…', percent);
-      if (index < frameCount - 1) await nextFrame();
-    }
+        const percent = Math.round(((index + 1) / frameCount) * 100);
+        setBusyProgress(frameCount > 1 ? `Rendering frame ${index + 1} of ${frameCount}…` : 'Finishing up…', percent);
+        if (index < frameCount - 1) await nextFrame();
+      }
 
-    encoder.finish();
-    const gifBytes = encoder.bytes();
-    const gifBlob = new Blob([gifBytes], { type: 'image/gif' });
-
-    let pngBlob = null;
-    if (needPng) {
+      encoder.finish();
+      const gifBytes = encoder.bytes();
+      const gifBlob = new Blob([gifBytes], { type: 'image/gif' });
       const first = timeline[0];
       exportCtx.clearRect(0, 0, width, height);
       drawScene(exportCtx, first && first.duration > 0 ? first.start : 0);
-      pngBlob = await canvasToBlob(exportCanvas, 'image/png');
-    }
-
-    let htmlBlob = null;
-    let htmlIncludesGif = false;
-    if (needHtml) {
-      if (gifBytes.length <= MAX_CLIPBOARD_HTML_BYTES || !pngBlob) {
-        htmlBlob = new Blob([`<img src="data:image/gif;base64,${bytesToBase64(gifBytes)}" alt="">`], { type: 'text/html' });
-        htmlIncludesGif = true;
-      } else {
-        const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
-        htmlBlob = new Blob([`<img src="data:image/png;base64,${bytesToBase64(pngBytes)}" alt="">`], { type: 'text/html' });
-      }
-    }
-
-    setBusyProgress('Copying to clipboard…', 100);
-    return { gifBlob, pngBlob, htmlBlob, htmlIncludesGif };
-  }
-
-  async function copyGif() {
-    if (!state.base || isBusy()) return;
-    if (!navigator.clipboard || typeof navigator.clipboard.write !== 'function' || typeof ClipboardItem !== 'function') {
-      showToast('This browser cannot copy images to the clipboard.', 'error');
-      return;
-    }
-
-    state.copying = true;
-    dom.copyBtn.disabled = true;
-    const wasPlaying = state.isPlaying;
-    pausePlayback();
-
-    const timeline = state.timeline.map((entry) => ({ start: entry.start, duration: entry.duration }));
-    const width = canvasWidth();
-    const height = canvasHeight();
-    const directGif = browserSupportsClipboardType('image/gif');
-    const usePng = !directGif && browserSupportsClipboardType('image/png');
-    const useHtml = !directGif && browserSupportsClipboardType('text/html');
-
-    if (!directGif && !usePng && !useHtml) {
-      state.copying = false;
-      dom.copyBtn.disabled = false;
-      showToast('This browser cannot copy images to the clipboard.', 'error');
-      if (wasPlaying && state.timelineDuration > 0) startPlayback();
-      return;
-    }
-
-    let encodeError = null;
-    const encoding = (async () => {
-      try {
-        return await renderGifForClipboard(timeline, width, height, usePng, useHtml);
-      } catch (error) {
-        encodeError = error;
-        throw error;
-      }
-    })();
-
-    const parts = {};
-    if (directGif) {
-      parts['image/gif'] = encoding.then((result) => result.gifBlob);
-    } else {
-      if (usePng) parts['image/png'] = encoding.then((result) => result.pngBlob);
-      if (useHtml) parts['text/html'] = encoding.then((result) => result.htmlBlob);
-    }
-
-    try {
-      // Start the clipboard write before encoding finishes so the user gesture is not lost.
-      await navigator.clipboard.write([new ClipboardItem(parts)]);
-      const result = await encoding;
-      if (directGif) {
-        showToast('GIF copied to clipboard', 'success');
-      } else if (result.htmlIncludesGif) {
-        showToast('GIF copied to clipboard — apps that only read bitmaps will paste the first frame.', 'success');
-      } else {
-        showToast('Copied the first frame as PNG — this GIF is too large for an HTML clipboard image.', 'info');
-      }
+      const pngBlob = await canvasToBlob(exportCanvas, 'image/png');
+      setBusyProgress('Preparing preview…', 100);
+      showRenderedGif(gifBlob, gifBytes, pngBlob, { width, height, frames: frameCount, duration });
     } catch (error) {
-      const failure = encodeError || error;
-      console.error('Copy GIF failed', failure);
-      showToast(failure && failure.message ? failure.message : 'Could not copy this GIF to the clipboard.', 'error');
+      console.error('Render GIF failed', error);
+      showToast(error && error.message ? error.message : 'Could not render this GIF.', 'error');
     } finally {
-      state.copying = false;
-      dom.copyBtn.disabled = false;
+      state.rendering = false;
+      dom.renderBtn.disabled = false;
       setBusy(false);
       if (wasPlaying && state.timelineDuration > 0) startPlayback();
     }
@@ -2124,7 +2208,25 @@
   dom.openBtn.addEventListener('click', () => dom.baseFileInput.click());
   dom.addTextBtn.addEventListener('click', addTextBox);
   dom.addOverlayBtn.addEventListener('click', () => dom.overlayFileInput.click());
-  dom.copyBtn.addEventListener('click', copyGif);
+  dom.renderBtn.addEventListener('click', renderGifOutput);
+  dom.renderCloseBtn.addEventListener('click', () => {
+    closeRenderOverlay();
+    if (!dom.editor.hidden) dom.renderBtn.focus({ preventScroll: true });
+  });
+  dom.renderImage.addEventListener('contextmenu', onRenderContextMenu);
+  dom.renderImage.addEventListener('dragstart', onRenderImageDragStart);
+  dom.renderImage.addEventListener('keydown', (event) => {
+    if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+    event.preventDefault();
+    const rect = dom.renderImage.getBoundingClientRect();
+    openRenderMenu(rect.left + rect.width / 2, rect.top + rect.height / 2);
+  });
+  dom.renderCopyBtn.addEventListener('click', copyRenderedGif);
+  dom.renderSaveBtn.addEventListener('click', saveRenderedGif);
+  window.addEventListener('pointerdown', (event) => {
+    if (!dom.renderMenu.hidden && !dom.renderMenu.contains(event.target)) closeRenderMenu();
+  }, true);
+  window.addEventListener('scroll', closeRenderMenu, true);
   dom.closeBtn.addEventListener('click', closeProject);
   dom.playToggle.addEventListener('click', togglePlayback);
 
@@ -2279,6 +2381,22 @@
   window.addEventListener('paste', handlePasteEvent);
 
   window.addEventListener('keydown', (event) => {
+    if (!dom.renderOverlay.hidden) {
+      if (!dom.renderMenu.hidden) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          closeRenderMenu();
+          dom.renderImage.focus({ preventScroll: true });
+        }
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeRenderOverlay();
+        if (!dom.editor.hidden) dom.renderBtn.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (!state.base || isTypingTarget(event.target) || isBusy()) return;
     const selected = getSelectedOverlay();
 

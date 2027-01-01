@@ -11,7 +11,7 @@ Static browser-based GIF editor built with plain HTML, CSS, and JavaScript. No b
 - Extend the canvas with background-colored whitespace by dragging the dot on any edge. The canvas background color defaults to white and is configurable, including a screen color picker.
 - MP4 clips are decoded in the browser, treated as looping GIFs, and have their audio ignored.
 - Play/pause the animated preview.
-- Copy the composition to the clipboard as an animated GIF.
+- Render the complete composition as an animated GIF and display it on screen so it can be copied or saved directly.
 
 ## Run
 
@@ -38,7 +38,7 @@ On the start page, press `Ctrl+V` / `Cmd+V` to paste a GIF, PNG, MP4, or media l
 | Rotate overlay | Drag the round rotate handle above the selection box (`Shift` snaps to 15°; double-click the handle to reset to 0°) |
 | Extend or shrink canvas | Drag the dot on any edge outward to add whitespace or inward to shrink it |
 | Canvas background | **Canvas → Background** in the sidebar (default white), with a screen color picker button |
-| Copy edited GIF | **Copy GIF** in the header; paste it into another app with `Ctrl+V` / `Cmd+V` |
+| Render GIF | **Render** in the header; right-click or long-press the rendered GIF for **Copy GIF** / **Save GIF**, or drag it out |
 | Add overlay | **Add GIF/PNG/MP4**, drop files on the editor, or paste media/link while a base is open |
 | Paste media or media URL | `Ctrl+V` / `Cmd+V`: opens as the base on the start page, or adds as an overlay in an open project |
 | Remove overlay | **Remove**, the layer trash button, or `Delete` / `Backspace` |
@@ -53,9 +53,9 @@ Keyboard shortcuts are ignored while typing in an input or textarea.
 - Base GIF frame delays are rounded to 10 ms; sub-20 ms delays are normalized to 100 ms to match browser playback.
 - Animated overlays loop to fill the base timeline.
 - If the base is still and an overlay is animated, the longest animated overlay supplies the output timeline.
-- The canvas background color fills the output, so the copied result is opaque. Overlays keep their transparency over the background.
+- The canvas background color fills the output, so the rendered result is opaque. Overlays keep their transparency over the background.
 - Each frame is quantized to at most 256 colors; exact canvas background, text box, and text colors are preserved.
-- **Copy GIF** writes `image/gif` when the browser supports it. Otherwise it writes the animated GIF as an HTML image together with a PNG first-frame fallback. Pasting into QuickGIF (or other rich-image targets) keeps the animation; apps that only read clipboard bitmaps receive the first frame. GIFs above 8 MB fall back to the first frame.
+- **Render** encodes the complete GIF and shows it in a render preview dialog. Right-click or long-press the rendered GIF to **Copy GIF** (animated HTML image plus PNG fallback for rich targets) or **Save GIF** (downloads the `.gif`), or drag it out as a `.gif` file. Press `Esc` or **Close** to return to the editor.
 
 ## Deploy to GitHub Pages
 
@@ -85,7 +85,8 @@ THIRD_PARTY_NOTICES.md      Licenses for vendored libraries
 - MP4 clips are sampled at up to 15 fps, capped at 180 frames, and scaled to at most 480 px on the longest side. Longer clips still loop over their full duration at a lower effective frame rate. Audio is ignored.
 - Pasted links must be reachable from the browser and allow cross-origin (CORS) fetching. Discord media links and Giphy page links work (Giphy pages are resolved to their direct GIF media).
 - Screen color picking uses the EyeDropper API, which requires a supporting browser (Chromium-based) and a secure context (HTTPS or localhost).
-- Animated `image/gif` clipboard writing is not supported by all browsers; see **GIF output behavior** above for the HTML-GIF fallback.
+- A browser's native right-click **Copy image** only copies the first frame of an animated GIF. Use the render preview's **Copy GIF** for rich/HTML targets or **Save GIF** for apps that require a bitmap or `.gif` file.
+- GIFs over 8 MB are copied as the first-frame PNG; use **Save GIF** for the full animation.
 - Large GIFs are limited by browser canvas memory and processing time.
 - Editor state is not saved across reloads.
 

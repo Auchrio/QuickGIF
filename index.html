@@ -16,7 +16,7 @@
       <button type="button" class="btn" id="openBtn">Open</button>
       <button type="button" class="btn" id="addTextBtn">Add text</button>
       <button type="button" class="btn" id="addOverlayBtn">Add GIF/PNG/MP4</button>
-      <button type="button" class="btn btn-primary" id="copyBtn">Copy GIF</button>
+      <button type="button" class="btn btn-primary" id="renderBtn">Render</button>
       <button type="button" class="btn" id="closeBtn" title="Close project" aria-label="Close project">Close</button>
     </div>
   </header>
@@ -157,6 +157,26 @@
 
   <div class="drop-overlay" id="dropOverlay" hidden>
     <div class="drop-overlay-card" id="dropTitle">Drop to open</div>
+  </div>
+
+  <div class="render-overlay" id="renderOverlay" hidden role="dialog" aria-modal="true" aria-labelledby="renderTitle">
+    <div class="render-card">
+      <div class="render-head">
+        <div>
+          <h2 id="renderTitle">Rendered GIF</h2>
+          <p class="render-meta" id="renderMeta"></p>
+        </div>
+        <button type="button" class="btn" id="renderCloseBtn">Close</button>
+      </div>
+      <div class="render-stage">
+        <img id="renderImage" alt="Rendered GIF" draggable="true" tabindex="0">
+      </div>
+      <p class="render-hint">Right-click or long-press the GIF to copy or save it.</p>
+    </div>
+    <div class="render-menu" id="renderMenu" hidden role="menu">
+      <button type="button" id="renderCopyBtn" role="menuitem">Copy GIF</button>
+      <button type="button" id="renderSaveBtn" role="menuitem">Save GIF</button>
+    </div>
   </div>
 
   <div class="busy-overlay" id="busyOverlay" hidden role="alertdialog" aria-modal="true" aria-labelledby="busyTitle">
