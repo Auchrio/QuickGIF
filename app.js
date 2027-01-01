@@ -27,8 +27,9 @@
   const FONT_WEIGHTS = [400, 500, 600, 700, 800, 900];
   const MIN_FONT_SIZE = 4;
   const LINE_HEIGHT = 1.22;
-  const MIN_TEXT_WIDTH = 48;
-  const MIN_TEXT_HEIGHT = 32;
+  const MIN_TEXT_SIZE = 1;
+  const TEXT_PADDING_RATIO = 0.06;
+  const MAX_TEXT_PADDING = 8;
   const MIN_IMAGE_SIZE = 24;
   const MP4_FPS = 15;
   const MP4_MAX_FRAMES = 180;
@@ -100,6 +101,17 @@
     frameCropEnd: document.getElementById('frameCropEnd'),
     frameCropPlayhead: document.getElementById('frameCropPlayhead'),
     frameCropRange: document.getElementById('frameCropRange'),
+    overlayCropBtn: document.getElementById('overlayCropBtn'),
+    overlayCropMenu: document.getElementById('overlayCropMenu'),
+    overlayCropTitle: document.getElementById('overlayCropTitle'),
+    overlayCropSize: document.getElementById('overlayCropSize'),
+    overlayCropX: document.getElementById('overlayCropX'),
+    overlayCropY: document.getElementById('overlayCropY'),
+    overlayCropW: document.getElementById('overlayCropW'),
+    overlayCropH: document.getElementById('overlayCropH'),
+    overlayTrimBtn: document.getElementById('overlayTrimBtn'),
+    overlayCropResetBtn: document.getElementById('overlayCropResetBtn'),
+    overlayCropDoneBtn: document.getElementById('overlayCropDoneBtn'),
     stageMeta: document.getElementById('stageMeta'),
     layerCount: document.getElementById('layerCount'),
     layerList: document.getElementById('layerList'),
@@ -124,6 +136,8 @@
     propText: document.getElementById('propText'),
     propFontFamily: document.getElementById('propFontFamily'),
     propFontWeight: document.getElementById('propFontWeight'),
+    propFontSize: document.getElementById('propFontSize'),
+    propFontSizeValue: document.getElementById('propFontSizeValue'),
     propTextColor: document.getElementById('propTextColor'),
     propBgColor: document.getElementById('propBgColor'),
     pickTextColorBtn: document.getElementById('pickTextColorBtn'),
@@ -180,6 +194,7 @@
     frameTarget: null,
     frameDrag: null,
     frameSeek: null,
+    overlayCrop: null,
     dragDepth: 0
   };
 
@@ -766,30 +781,44 @@
     return FONT_STACKS[resolveFontFamilyKey(value)];
   }
 
+  function inkMetric(value, fallback) {
+    return Number.isFinite(value) ? Math.max(0, value) : fallback;
+  }
+
+  // A small, font-scaled cushion between the text and the box edge.
+  function textPaddingFor(fontSize) {
+    return Math.min(MAX_TEXT_PADDING, Math.max(2, Math.round(fontSize * TEXT_PADDING_RATIO)));
+  }
+
   function textLayoutForSize(ctx, text, width, height, fontSize, fontWeight, fontFamily) {
     ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
-    const pad = Math.min(
-      Math.max(2, Math.round(fontSize * 0.25)),
-      Math.floor(width / 2),
-      Math.floor(height / 2)
-    );
-    const innerWidth = Math.max(1, width - pad * 2);
+    // The fit uses the glyph ink instead of the line box, leaving a small padding on every side.
+    const padding = textPaddingFor(fontSize);
+    const innerWidth = Math.max(1, width - padding * 2);
     const lines = wrapText(ctx, text, innerWidth);
     const lineHeight = fontSize * LINE_HEIGHT;
     let maxLineWidth = 0;
+    let inkAscent = 0;
+    let inkDescent = 0;
     for (const line of lines) {
-      maxLineWidth = Math.max(maxLineWidth, ctx.measureText(line).width);
+      const metrics = ctx.measureText(line);
+      maxLineWidth = Math.max(maxLineWidth, metrics.width);
+      inkAscent = Math.max(inkAscent, inkMetric(metrics.actualBoundingBoxAscent, fontSize * 0.8));
+      inkDescent = Math.max(inkDescent, inkMetric(metrics.actualBoundingBoxDescent, fontSize * 0.2));
     }
+    const blockHeight = (lines.length - 1) * lineHeight + inkAscent + inkDescent;
     return {
       fontSize,
       lines,
       lineHeight,
-      fits: maxLineWidth <= innerWidth + 0.5 && lines.length * lineHeight <= height + 0.01
+      inkAscent,
+      inkDescent,
+      fits: maxLineWidth <= innerWidth + 0.5 && blockHeight + padding * 2 <= height + 0.01
     };
   }
 
   function fitTextToBox(ctx, text, width, height, fontWeight, fontFamily) {
-    const maxFontSize = Math.max(MIN_FONT_SIZE, Math.floor(height / LINE_HEIGHT));
+    const maxFontSize = Math.max(MIN_FONT_SIZE, Math.ceil(height * 2));
     let low = MIN_FONT_SIZE;
     let high = maxFontSize;
     let best = null;
@@ -828,17 +857,20 @@
     if (text.length > 0) {
       const fontWeight = resolveFontWeight(overlay.fontWeight);
       const fontFamily = resolveFontFamily(overlay.fontFamily);
-      const layout = fitTextToBox(ctx, text, width, height, fontWeight, fontFamily);
+      const layout = overlay.fontSize
+        ? textLayoutForSize(ctx, text, width, height, overlay.fontSize, fontWeight, fontFamily)
+        : fitTextToBox(ctx, text, width, height, fontWeight, fontFamily);
       ctx.font = `${fontWeight} ${layout.fontSize}px ${fontFamily}`;
       ctx.fillStyle = overlay.textColor;
       ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
+      ctx.textBaseline = 'alphabetic';
 
+      const blockHeight = (layout.lines.length - 1) * layout.lineHeight + layout.inkAscent + layout.inkDescent;
+      const firstBaseline = (height - blockHeight) / 2 + layout.inkAscent;
       const centerX = width / 2;
-      const firstLineY = height / 2 - ((layout.lines.length - 1) * layout.lineHeight) / 2;
 
       for (let index = 0; index < layout.lines.length; index += 1) {
-        ctx.fillText(layout.lines[index], centerX, firstLineY + index * layout.lineHeight);
+        ctx.fillText(layout.lines[index], centerX, firstBaseline + index * layout.lineHeight);
       }
     }
 
@@ -871,7 +903,22 @@
         if (rotation) ctx.rotate(rotation);
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(frame.canvas, -overlay.width / 2, -overlay.height / 2, overlay.width, overlay.height);
+        const crop = overlay.crop;
+        if (crop) {
+          ctx.drawImage(
+            frame.canvas,
+            crop.x,
+            crop.y,
+            crop.width,
+            crop.height,
+            -overlay.width / 2,
+            -overlay.height / 2,
+            overlay.width,
+            overlay.height
+          );
+        } else {
+          ctx.drawImage(frame.canvas, -overlay.width / 2, -overlay.height / 2, overlay.width, overlay.height);
+        }
         ctx.restore();
       }
     }
@@ -1248,8 +1295,8 @@
   function resizeOverlay(overlay, original, direction, dx, dy, bounds) {
     const boundsWidth = bounds.maxX - bounds.minX;
     const boundsHeight = bounds.maxY - bounds.minY;
-    const minWidth = Math.min(overlay.type === 'text' ? MIN_TEXT_WIDTH : MIN_IMAGE_SIZE, boundsWidth);
-    const minHeight = Math.min(overlay.type === 'text' ? MIN_TEXT_HEIGHT : MIN_IMAGE_SIZE, boundsHeight);
+    const minWidth = Math.min(overlay.type === 'text' ? MIN_TEXT_SIZE : MIN_IMAGE_SIZE, boundsWidth);
+    const minHeight = Math.min(overlay.type === 'text' ? MIN_TEXT_SIZE : MIN_IMAGE_SIZE, boundsHeight);
     const rotation = normalizeRotation(original.rotation || 0);
 
     if (rotation === 0) {
@@ -1757,12 +1804,62 @@
     const overlay = getSelectedOverlay();
     if (!overlay) return;
     const text = `Position ${Math.round(overlay.x)}, ${Math.round(overlay.y)}  ·  Size ${Math.round(overlay.width)} × ${Math.round(overlay.height)} px`;
-    if (overlay.type === 'text') dom.textSelectionMeta.textContent = text;
-    else dom.imageSelectionMeta.textContent = text;
+    if (overlay.type === 'text') {
+      dom.textSelectionMeta.textContent = text;
+      syncFontSizeUI(overlay);
+    } else {
+      dom.imageSelectionMeta.textContent = text;
+    }
+  }
+
+  function autoTextSize(overlay) {
+    const fontWeight = resolveFontWeight(overlay.fontWeight);
+    const fontFamily = resolveFontFamily(overlay.fontFamily);
+    return fitTextToBox(previewCtx, overlay.text ?? '', overlay.width, overlay.height, fontWeight, fontFamily).fontSize;
+  }
+
+  // The size control starts at the auto-fit maximum and only becomes a fixed size once the user moves it.
+  function syncFontSizeUI(overlay = getSelectedOverlay()) {
+    if (!overlay || overlay.type !== 'text') return;
+    const autoSize = autoTextSize(overlay);
+    const manual = Number.isFinite(overlay.fontSize) && overlay.fontSize > 0 ? overlay.fontSize : null;
+    const size = manual ?? autoSize;
+    const max = Math.max(MIN_FONT_SIZE, Math.round(Math.max(autoSize, size)));
+    const value = clamp(Math.round(size), MIN_FONT_SIZE, max);
+    dom.propFontSize.min = String(MIN_FONT_SIZE);
+    dom.propFontSize.max = String(max);
+    dom.propFontSizeValue.min = String(MIN_FONT_SIZE);
+    dom.propFontSizeValue.max = String(max);
+    if (Number(dom.propFontSize.value) !== value) dom.propFontSize.value = String(value);
+    if (Number(dom.propFontSizeValue.value) !== value) dom.propFontSizeValue.value = String(value);
+    dom.propFontSize.title = manual
+      ? `Text size ${value} px · double-click to go back to auto`
+      : `Text size ${value} px (auto: largest that fits the box)`;
+  }
+
+  function setTextSize(value) {
+    const overlay = getSelectedOverlay();
+    if (!overlay || overlay.type !== 'text') return;
+    const autoSize = autoTextSize(overlay);
+    const max = Math.max(MIN_FONT_SIZE, Math.round(Math.max(autoSize, overlay.fontSize || 0)));
+    overlay.fontSize = clamp(Math.round(value), MIN_FONT_SIZE, max);
+    syncFontSizeUI(overlay);
+    renderPreview();
+  }
+
+  function resetTextSize() {
+    const overlay = getSelectedOverlay();
+    if (!overlay || overlay.type !== 'text') return;
+    delete overlay.fontSize;
+    syncFontSizeUI(overlay);
+    renderPreview();
   }
 
   function updateInspector() {
     const overlay = getSelectedOverlay();
+    if (state.overlayCrop !== null && (!overlay || overlay.type !== 'image' || overlay.id !== state.overlayCrop)) {
+      closeOverlayCropMenu();
+    }
     dom.inspectorEmpty.hidden = Boolean(overlay);
     dom.textInspector.hidden = !overlay || overlay.type !== 'text';
     dom.imageInspector.hidden = !overlay || overlay.type !== 'image';
@@ -1775,6 +1872,7 @@
       dom.propFontWeight.value = String(resolveFontWeight(overlay.fontWeight));
       dom.propTextColor.value = overlay.textColor;
       dom.propBgColor.value = overlay.bgColor;
+      syncFontSizeUI(overlay);
       updateSelectionMeta();
       return;
     }
@@ -2102,6 +2200,207 @@
     deleteOverlay(state.selectedId);
   }
 
+  // ---------- Overlay crop ----------
+
+  function roundOverlayValue(value) {
+    return Math.round(value * 100) / 100;
+  }
+
+  function overlayCropRect(overlay) {
+    const asset = overlay.asset;
+    const crop = overlay.crop;
+    if (!crop) return { x: 0, y: 0, width: asset.width, height: asset.height };
+    const x = clamp(Math.round(crop.x), 0, asset.width - 1);
+    const y = clamp(Math.round(crop.y), 0, asset.height - 1);
+    return {
+      x,
+      y,
+      width: clamp(Math.round(crop.width), 1, asset.width - x),
+      height: clamp(Math.round(crop.height), 1, asset.height - y)
+    };
+  }
+
+  // Crops the overlay's own frames. The remaining pixels keep their size and place on the canvas,
+  // so the overlay box shrinks down to the cropped area.
+  function setOverlayCrop(overlay, crop) {
+    const asset = overlay.asset;
+    const previous = overlayCropRect(overlay);
+    const next = {
+      x: clamp(Math.round(crop.x), 0, asset.width - 1),
+      y: clamp(Math.round(crop.y), 0, asset.height - 1)
+    };
+    next.width = clamp(Math.round(crop.width), 1, asset.width - next.x);
+    next.height = clamp(Math.round(crop.height), 1, asset.height - next.y);
+
+    const scaleX = overlay.width / previous.width;
+    const scaleY = overlay.height / previous.height;
+    const nextWidth = next.width * scaleX;
+    const nextHeight = next.height * scaleY;
+    const offsetX = (next.x - previous.x) * scaleX - overlay.width / 2 + nextWidth / 2;
+    const offsetY = (next.y - previous.y) * scaleY - overlay.height / 2 + nextHeight / 2;
+    const angle = ((overlay.rotation || 0) * Math.PI) / 180;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const centerX = overlay.x + overlay.width / 2 + offsetX * cos - offsetY * sin;
+    const centerY = overlay.y + overlay.height / 2 + offsetX * sin + offsetY * cos;
+
+    const full = next.x === 0 && next.y === 0 && next.width === asset.width && next.height === asset.height;
+    if (full) delete overlay.crop;
+    else overlay.crop = next;
+    overlay.width = roundOverlayValue(nextWidth);
+    overlay.height = roundOverlayValue(nextHeight);
+    overlay.x = roundOverlayValue(centerX - overlay.width / 2);
+    overlay.y = roundOverlayValue(centerY - overlay.height / 2);
+  }
+
+  function overlayCropTarget() {
+    if (state.overlayCrop === null) return null;
+    const overlay = getOverlayById(state.overlayCrop);
+    if (!overlay || overlay.type !== 'image') return null;
+    return overlay;
+  }
+
+  function syncOverlayCropMenu(skipFocused) {
+    const overlay = overlayCropTarget();
+    if (!overlay) return;
+    const asset = overlay.asset;
+    const crop = overlayCropRect(overlay);
+    dom.overlayCropTitle.textContent = overlay.name;
+    dom.overlayCropSize.textContent = `${asset.width} × ${asset.height}`;
+    dom.overlayCropX.max = String(asset.width - 1);
+    dom.overlayCropY.max = String(asset.height - 1);
+    dom.overlayCropW.max = String(asset.width);
+    dom.overlayCropH.max = String(asset.height);
+    const set = (input, value) => {
+      if (skipFocused && document.activeElement === input) return;
+      input.value = String(value);
+    };
+    set(dom.overlayCropX, crop.x);
+    set(dom.overlayCropY, crop.y);
+    set(dom.overlayCropW, crop.width);
+    set(dom.overlayCropH, crop.height);
+  }
+
+  function closeOverlayCropMenu() {
+    if (state.overlayCrop === null) return;
+    state.overlayCrop = null;
+    dom.overlayCropMenu.hidden = true;
+    dom.overlayCropMenu.style.left = '';
+    dom.overlayCropMenu.style.top = '';
+    dom.overlayCropBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function openOverlayCropMenu() {
+    const overlay = getSelectedOverlay();
+    if (!overlay || overlay.type !== 'image' || isBusy()) return;
+    if (state.overlayCrop === overlay.id) {
+      closeOverlayCropMenu();
+      return;
+    }
+    state.overlayCrop = overlay.id;
+    dom.overlayCropBtn.setAttribute('aria-expanded', 'true');
+    syncOverlayCropMenu(false);
+    dom.overlayCropMenu.hidden = false;
+    const button = dom.overlayCropBtn.getBoundingClientRect();
+    const menu = dom.overlayCropMenu.getBoundingClientRect();
+    const left = Math.max(8, button.left - menu.width - 10);
+    const top = clamp(button.top, 8, Math.max(8, window.innerHeight - menu.height - 8));
+    dom.overlayCropMenu.style.left = `${Math.round(left)}px`;
+    dom.overlayCropMenu.style.top = `${Math.round(top)}px`;
+  }
+
+  function refreshCroppedOverlay(overlay) {
+    syncOverlayCropMenu(false);
+    updateSelectionBox();
+    updateSelectionMeta();
+    renderPreview();
+  }
+
+  function applyOverlayCropInputs(skipFocused) {
+    const overlay = overlayCropTarget();
+    if (!overlay) return;
+    const asset = overlay.asset;
+    const current = overlayCropRect(overlay);
+    const read = (input, fallback) => {
+      const value = Math.round(Number(input.value));
+      return input.value !== '' && Number.isFinite(value) ? value : fallback;
+    };
+    const crop = {
+      x: clamp(read(dom.overlayCropX, current.x), 0, asset.width - 1),
+      y: clamp(read(dom.overlayCropY, current.y), 0, asset.height - 1)
+    };
+    crop.width = clamp(read(dom.overlayCropW, current.width), 1, asset.width - crop.x);
+    crop.height = clamp(read(dom.overlayCropH, current.height), 1, asset.height - crop.y);
+    setOverlayCrop(overlay, crop);
+    syncOverlayCropMenu(skipFocused);
+    updateSelectionBox();
+    updateSelectionMeta();
+    renderPreview();
+  }
+
+  function resetOverlayCrop() {
+    const overlay = overlayCropTarget();
+    if (!overlay) return;
+    setOverlayCrop(overlay, { x: 0, y: 0, width: overlay.asset.width, height: overlay.asset.height });
+    refreshCroppedOverlay(overlay);
+  }
+
+  function opaqueFrameBounds(asset) {
+    let minX = asset.width;
+    let minY = asset.height;
+    let maxX = -1;
+    let maxY = -1;
+    for (const frame of asset.frames) {
+      const width = frame.canvas.width;
+      const height = frame.canvas.height;
+      const data = frame.canvas.getContext('2d').getImageData(0, 0, width, height).data;
+      for (let y = 0; y < height; y += 1) {
+        const rowOffset = y * width * 4;
+        for (let x = 0; x < width; x += 1) {
+          if (data[rowOffset + x * 4 + 3] === 0) continue;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+      if (minX === 0 && minY === 0 && maxX === asset.width - 1 && maxY === asset.height - 1) break;
+    }
+    if (maxX < minX || maxY < minY) return null;
+    return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+  }
+
+  function trimOverlayTransparency() {
+    const overlay = overlayCropTarget();
+    if (!overlay) return;
+    const bounds = opaqueFrameBounds(overlay.asset);
+    if (!bounds) {
+      showToast('This overlay is fully transparent, so there is nothing to trim.', 'info');
+      return;
+    }
+    const current = overlayCropRect(overlay);
+    const left = Math.max(bounds.x, current.x);
+    const top = Math.max(bounds.y, current.y);
+    const right = Math.min(bounds.x + bounds.width, current.x + current.width);
+    const bottom = Math.min(bounds.y + bounds.height, current.y + current.height);
+    if (right <= left || bottom <= top) {
+      showToast('This overlay is fully transparent, so there is nothing to trim.', 'info');
+      return;
+    }
+    const next = { x: left, y: top, width: right - left, height: bottom - top };
+    if (
+      next.x === current.x &&
+      next.y === current.y &&
+      next.width === current.width &&
+      next.height === current.height
+    ) {
+      showToast('This overlay has no transparent edges to trim.', 'info');
+      return;
+    }
+    setOverlayCrop(overlay, next);
+    refreshCroppedOverlay(overlay);
+  }
+
   // ---------- Opening files and adding overlays ----------
 
   function applyNewBase(asset) {
@@ -2137,6 +2436,7 @@
     if (state.drag) onDragEnd();
     endFrameDrag();
     endFrameSeekDrag();
+    closeOverlayCropMenu();
     state.frameTarget = null;
     cancelColorPicker();
     closeRenderOverlay();
@@ -3099,6 +3399,7 @@
     overlay.text = dom.propText.value;
     renderPreview();
     renderLayerList();
+    syncFontSizeUI(overlay);
   });
 
   dom.propFontFamily.addEventListener('change', () => {
@@ -3107,6 +3408,7 @@
     overlay.fontFamily = resolveFontFamilyKey(dom.propFontFamily.value);
     dom.propFontFamily.style.fontFamily = resolveFontFamily(overlay.fontFamily);
     renderPreview();
+    syncFontSizeUI(overlay);
   });
 
   dom.propFontWeight.addEventListener('change', () => {
@@ -3114,7 +3416,25 @@
     if (!overlay || overlay.type !== 'text') return;
     overlay.fontWeight = resolveFontWeight(dom.propFontWeight.value);
     renderPreview();
+    syncFontSizeUI(overlay);
   });
+
+  dom.propFontSize.addEventListener('input', () => {
+    setTextSize(Number(dom.propFontSize.value));
+  });
+
+  dom.propFontSize.addEventListener('dblclick', resetTextSize);
+
+  dom.propFontSizeValue.addEventListener('input', () => {
+    if (dom.propFontSizeValue.value === '') return;
+    setTextSize(Number(dom.propFontSizeValue.value));
+  });
+
+  dom.propFontSizeValue.addEventListener('change', () => {
+    syncFontSizeUI();
+  });
+
+  dom.propFontSizeValue.addEventListener('dblclick', resetTextSize);
 
   dom.propTextColor.addEventListener('input', () => {
     const overlay = getSelectedOverlay();
@@ -3302,6 +3622,24 @@
   dom.removeTextBtn.addEventListener('click', deleteSelectedOverlay);
   dom.removeImageBtn.addEventListener('click', deleteSelectedOverlay);
 
+  dom.overlayCropBtn.addEventListener('click', openOverlayCropMenu);
+  dom.overlayCropDoneBtn.addEventListener('click', closeOverlayCropMenu);
+  dom.overlayCropResetBtn.addEventListener('click', resetOverlayCrop);
+  dom.overlayTrimBtn.addEventListener('click', trimOverlayTransparency);
+
+  for (const input of [dom.overlayCropX, dom.overlayCropY, dom.overlayCropW, dom.overlayCropH]) {
+    input.addEventListener('input', () => applyOverlayCropInputs(true));
+    input.addEventListener('change', () => applyOverlayCropInputs(false));
+  }
+
+  window.addEventListener('pointerdown', (event) => {
+    if (state.overlayCrop === null) return;
+    const target = event.target;
+    if (target instanceof Node && dom.overlayCropMenu.contains(target)) return;
+    if (target instanceof Element && target.closest('#overlayCropBtn')) return;
+    closeOverlayCropMenu();
+  }, true);
+
   window.addEventListener('paste', handlePasteEvent);
 
   window.addEventListener('keydown', (event) => {
@@ -3321,7 +3659,13 @@
       }
       return;
     }
+    if (state.overlayCrop !== null && event.key === 'Escape') {
+      event.preventDefault();
+      closeOverlayCropMenu();
+      return;
+    }
     if (!state.base || isTypingTarget(event.target) || isBusy()) return;
+
     const selected = getSelectedOverlay();
 
     if (state.picker) {

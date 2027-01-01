@@ -5,9 +5,11 @@ Static browser-based GIF editor built with plain HTML, CSS, and JavaScript. No b
 ## Features
 
 - Open, drop, or paste a GIF, PNG, WebP, or MP4 clip as the base media. Pasting a media URL (for example a Discord GIF link, MP4 link, Giphy page link, or Tenor page link) also works.
-- Add text boxes with a white background. Text boxes can be moved, resized, rotated, and edited (text, font family, font weight, text color, background color). Text defaults to black and automatically uses the largest font size that fits the box.
+- Add text boxes with a white background. Text boxes can be moved, resized, rotated, and edited (text, font family, font weight, text color, background color). Text defaults to black and automatically uses the largest font size that fits the box. The text keeps a small font-scaled padding (2–8 px) from the box edge, and text boxes can be cropped down as small as 1 × 1 px so the box can hug the text.
+- Text boxes have a **Size** slider (plus a px number field). It starts at the auto-fit maximum and follows the box while untouched; moving it fixes the font size, and double-clicking it returns to auto.
 - Text color, text box background, and canvas background controls include an in-app color picker. Click the picker button, then click anywhere on the canvas to sample a color from the current scene.
 - Add GIF, PNG, WebP, or MP4 overlays on top of the base by file, file drop, clipboard media, or media URL. Animated GIFs, animated WebP files, and MP4 clips play, loop, and keep their transparency. Overlays can be moved, resized, and rotated.
+- Crop an overlay's own frames from the image inspector's **Crop** button, which opens a crop menu with X / Y / Width / Height fields plus **Trim transparent edges**. The crop updates live on the canvas, the remaining pixels stay in place, and **Reset** restores the full overlay.
 - Crop the rendered GIF, base GIF included, with a movable viewport that is always available on the stage: drag the dot on any edge inward to crop or outward to add background-colored space, drag a corner dot to resize two edges at once (hold `Shift` to keep the aspect ratio), and drag empty canvas space to move the crop around. The cropped-out area stays visible on screen but is greyed out outside the crop border, the part of the viewport that reaches past the canvas shows the canvas background color, and **Render** outputs the bordered area. **Desktop**, **Mobile**, and **Square** buttons under **Reset crop** snap the crop to 16:9, 9:16, or 1:1. The canvas background color defaults to white and is configurable, including a screen color picker.
 - Trim the frames of the base GIF (and of GIF/WebP/MP4 overlays) to a start/end range with the frame bar next to the frame counter: drag its side handles inward to cut frames from the start or the end (arrow keys nudge a focused handle by one frame). The bar shows the base GIF's frames, and switches to an overlay's frames while that overlay is selected. Only the selected frames are played back and rendered, and the sidebar **Frames** fields stay in sync for exact values.
 - Jump to a frame by clicking or dragging inside the highlighted range on the frame bar; the playhead marker moves and playback continues from that frame.
@@ -37,14 +39,16 @@ On the start page, press `Ctrl+V` / `Cmd+V` to paste a GIF, PNG, MP4, or media l
 | Rename GIF | **GIF → Name** in the sidebar |
 | Add text box | **Add text** |
 | Edit text | Sidebar text field, or double-click the text box |
+| Text size | **Size** slider or px field in the text inspector (defaults to the largest size that fits the box; double-click to return to auto) |
 | Move overlay | Drag it, or use arrow keys (1px; `Shift` = 10px) |
-| Resize overlay | Drag any of the eight handles |
+| Resize overlay | Drag any of the eight handles (text boxes shrink to 1 × 1 px and the text re-fits edge to edge) |
 | Rotate overlay | Drag the round rotate handle above the selection box (`Shift` snaps to 15°; double-click the handle to reset to 0°) |
 | Crop or extend the output | Drag the dot on any edge inward to crop or outward to add background space. The area outside the crop border is greyed out and the render only includes the bordered area |
 | Resize the crop from a corner | Drag a corner dot (`Shift` keeps the current aspect ratio) |
 | Crop aspect ratio | **Canvas → Desktop** (16:9), **Mobile** (9:16), or **Square** (1:1) |
 | Move the crop | Drag empty canvas space while a crop is active (overlays keep their own move/resize handles) |
 | Reset crop | **Canvas → Reset crop** snaps the crop back to the full canvas |
+| Crop an overlay | Select the overlay, click **Crop** in the image inspector, then set X / Y / Width / Height or use **Trim transparent edges** (`Esc`, **Done**, or clicking outside closes the menu) |
 | Trim frames | Drag the sides of the frame bar next to the frame counter (it follows the selected overlay), or set exact values in **GIF → Frames** / the overlay's **Frames** field |
 | Jump to a frame | Click or drag inside the highlighted range on the frame bar (seeks the base GIF, or the selected overlay's frame) |
 | Canvas background | **Canvas → Background** in the sidebar (default white) |
