@@ -30,6 +30,7 @@
   const MIN_TEXT_SIZE = 1;
   const TEXT_PADDING_RATIO = 0.06;
   const MAX_TEXT_PADDING = 8;
+  const MAX_BORDER_WIDTH = 200;
   const MIN_IMAGE_SIZE = 24;
   const MP4_FPS = 15;
   const MP4_MAX_FRAMES = 180;
@@ -38,6 +39,7 @@
   const MAX_CANVAS_SIDE = 4096;
   const MIN_VIEWPORT_SIZE = 16;
   const STAGE_MARGIN = 64;
+  const SNAP_THRESHOLD_PX = 6;
   const DOT_LABELS = {
     n: { title: 'Drag to crop or extend the output from the top', aria: 'Crop or extend the output from the top' },
     e: { title: 'Drag to crop or extend the output from the right', aria: 'Crop or extend the output from the right' },
@@ -88,6 +90,8 @@
     stageCanvas: document.getElementById('stageCanvas'),
     cropBackdrop: document.getElementById('cropBackdrop'),
     cropFrame: document.getElementById('cropFrame'),
+    snapGuideX: document.getElementById('snapGuideX'),
+    snapGuideY: document.getElementById('snapGuideY'),
     selection: document.getElementById('selection'),
     handles: Array.from(document.querySelectorAll('.handle')),
     extendDots: Array.from(document.querySelectorAll('.extend-dot')),
@@ -140,6 +144,12 @@
     propFontWeight: document.getElementById('propFontWeight'),
     propFontSize: document.getElementById('propFontSize'),
     propFontSizeValue: document.getElementById('propFontSizeValue'),
+    propBorderColor: document.getElementById('propBorderColor'),
+    pickBorderColorBtn: document.getElementById('pickBorderColorBtn'),
+    propBorderWidth: document.getElementById('propBorderWidth'),
+    imageBorderColor: document.getElementById('imageBorderColor'),
+    pickImageBorderColorBtn: document.getElementById('pickImageBorderColorBtn'),
+    imageBorderWidth: document.getElementById('imageBorderWidth'),
     propTextColor: document.getElementById('propTextColor'),
     propBgColor: document.getElementById('propBgColor'),
     pickTextColorBtn: document.getElementById('pickTextColorBtn'),
@@ -879,6 +889,18 @@
       }
     }
 
+    drawOverlayBorder(ctx, 0, 0, width, height, overlay.borderWidth, overlay.borderColor);
+    ctx.restore();
+  }
+
+  // Draws the border inside the rect so it never changes the overlay's footprint.
+  function drawOverlayBorder(ctx, x, y, width, height, borderWidth, borderColor) {
+    const thickness = Math.min(Number(borderWidth) || 0, width / 2, height / 2);
+    if (!(thickness > 0)) return;
+    ctx.save();
+    ctx.lineWidth = thickness;
+    ctx.strokeStyle = borderColor || '#000000';
+    ctx.strokeRect(x + thickness / 2, y + thickness / 2, width - thickness, height - thickness);
     ctx.restore();
   }
 
@@ -924,6 +946,15 @@
         } else {
           ctx.drawImage(frame.canvas, -overlay.width / 2, -overlay.height / 2, overlay.width, overlay.height);
         }
+        drawOverlayBorder(
+          ctx,
+          -overlay.width / 2,
+          -overlay.height / 2,
+          overlay.width,
+          overlay.height,
+          overlay.borderWidth,
+          overlay.borderColor
+        );
         ctx.restore();
       }
     }
@@ -1467,11 +1498,18 @@
       const bounds = cropBounds();
       const side = drag.side;
       const corner = side.length === 2;
-      applyCrop(
-        corner && event.shiftKey
-          ? resizeViewportCorner(original, bounds, side, dx, dy)
-          : resizeViewportEdges(original, bounds, side, dx, dy)
-      );
+      let next = corner && event.shiftKey
+        ? resizeViewportCorner(original, bounds, side, dx, dy)
+        : resizeViewportEdges(original, bounds, side, dx, dy);
+      if (event.shiftKey) {
+        setSnapGuides(null, null);
+      } else {
+        const scale = dom.canvasShell.getBoundingClientRect().width / canvasWidth() || 1;
+        const snapped = snapCropResize(next, side, SNAP_THRESHOLD_PX / scale, original);
+        next = snapped.rect;
+        setSnapGuides(snapped.guideX, snapped.guideY);
+      }
+      applyCrop(next);
       return;
     }
 
@@ -1480,10 +1518,23 @@
       const dy = (event.clientY - drag.startClient.y) / drag.startScale;
       const original = drag.originalViewport;
       const bounds = cropBounds();
+      let x = Math.round(original.x + dx);
+      let y = Math.round(original.y + dy);
+      let guideX = null;
+      let guideY = null;
+      if (!event.shiftKey) {
+        const scale = dom.canvasShell.getBoundingClientRect().width / canvasWidth() || 1;
+        const snapped = snapRectMove(x, y, original.width, original.height, SNAP_THRESHOLD_PX / scale);
+        x = snapped.x;
+        y = snapped.y;
+        guideX = snapped.guideX;
+        guideY = snapped.guideY;
+      }
+      setSnapGuides(guideX, guideY);
       applyCrop({
         ...original,
-        x: clamp(Math.round(original.x + dx), bounds.minX, Math.max(bounds.minX, bounds.maxX - original.width)),
-        y: clamp(Math.round(original.y + dy), bounds.minY, Math.max(bounds.minY, bounds.maxY - original.height))
+        x: clamp(x, bounds.minX, Math.max(bounds.minX, bounds.maxX - original.width)),
+        y: clamp(y, bounds.minY, Math.max(bounds.minY, bounds.maxY - original.height))
       });
       return;
     }
@@ -1507,12 +1558,33 @@
     const dx = point.x - drag.start.x;
     const dy = point.y - drag.start.y;
     const bounds = overlayBounds();
+    // Snapping to the canvas centres and edges is on unless Shift is held (or the overlay is rotated).
+    const scale = dom.canvasShell.getBoundingClientRect().width / canvasWidth() || 1;
+    const snapping = !event.shiftKey && normalizeRotation(drag.original.rotation || 0) === 0;
 
     if (drag.mode === 'move') {
-      overlay.x = clamp(Math.round(drag.original.x + dx), bounds.minX, Math.max(bounds.minX, bounds.maxX - overlay.width));
-      overlay.y = clamp(Math.round(drag.original.y + dy), bounds.minY, Math.max(bounds.minY, bounds.maxY - overlay.height));
+      let x = Math.round(drag.original.x + dx);
+      let y = Math.round(drag.original.y + dy);
+      let guideX = null;
+      let guideY = null;
+      if (snapping) {
+        const snapped = snapRectMove(x, y, overlay.width, overlay.height, SNAP_THRESHOLD_PX / scale);
+        x = snapped.x;
+        y = snapped.y;
+        guideX = snapped.guideX;
+        guideY = snapped.guideY;
+      }
+      overlay.x = clamp(x, bounds.minX, Math.max(bounds.minX, bounds.maxX - overlay.width));
+      overlay.y = clamp(y, bounds.minY, Math.max(bounds.minY, bounds.maxY - overlay.height));
+      setSnapGuides(guideX, guideY);
     } else {
       resizeOverlay(overlay, drag.original, drag.direction, dx, dy, bounds);
+      if (snapping) {
+        const guides = snapOverlayResize(overlay, drag.direction, SNAP_THRESHOLD_PX / scale);
+        setSnapGuides(guides.guideX, guides.guideY);
+      } else {
+        setSnapGuides(null, null);
+      }
     }
 
     updateSelectionBox();
@@ -1525,9 +1597,181 @@
     state.drag = null;
     document.body.style.cursor = '';
     dom.stageCanvas.style.cursor = defaultStageCursor();
+    setSnapGuides(null, null);
     window.removeEventListener('pointermove', onDragMove);
     window.removeEventListener('pointerup', onDragEnd);
     window.removeEventListener('pointercancel', onDragEnd);
+  }
+
+  function canvasSnapTargets() {
+    return {
+      x: [0, canvasWidth() / 2, canvasWidth()],
+      y: [0, canvasHeight() / 2, canvasHeight()]
+    };
+  }
+
+  function snapValueToTarget(value, targets, threshold) {
+    let best = null;
+    let bestDistance = threshold;
+    for (const target of targets) {
+      const distance = Math.abs(target - value);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = target;
+      }
+    }
+    return best;
+  }
+
+  // Snaps the nearest edge or centre of a rect to the canvas centre lines / edges.
+  function snapRectMove(x, y, width, height, threshold) {
+    const targets = canvasSnapTargets();
+    let nextX = x;
+    let nextY = y;
+    let guideX = null;
+    let guideY = null;
+    let bestX = threshold + 0.001;
+    let bestY = threshold + 0.001;
+
+    for (const offset of [0, width / 2, width]) {
+      const anchor = x + offset;
+      for (const target of targets.x) {
+        const distance = Math.abs(target - anchor);
+        if (distance < bestX) {
+          bestX = distance;
+          nextX = Math.round(x + (target - anchor));
+          guideX = target;
+        }
+      }
+    }
+    for (const offset of [0, height / 2, height]) {
+      const anchor = y + offset;
+      for (const target of targets.y) {
+        const distance = Math.abs(target - anchor);
+        if (distance < bestY) {
+          bestY = distance;
+          nextY = Math.round(y + (target - anchor));
+          guideY = target;
+        }
+      }
+    }
+    return { x: nextX, y: nextY, guideX, guideY };
+  }
+
+  // Snap points for the crop viewport: the borders and centre of the resize window, plus the canvas
+  // borders that currently fall inside it (canvas borders outside the window are ignored).
+  function viewportSnapTargets(startWindow, rect) {
+    const targets = {
+      x: [startWindow.x, startWindow.x + startWindow.width / 2, startWindow.x + startWindow.width],
+      y: [startWindow.y, startWindow.y + startWindow.height / 2, startWindow.y + startWindow.height]
+    };
+    for (const edge of [0, canvasWidth()]) {
+      if (edge > rect.x && edge < rect.x + rect.width) targets.x.push(edge);
+    }
+    for (const edge of [0, canvasHeight()]) {
+      if (edge > rect.y && edge < rect.y + rect.height) targets.y.push(edge);
+    }
+    return targets;
+  }
+
+  // Snaps the crop viewport edges that are being dragged to the viewport's snap points.
+  function snapCropResize(rect, side, threshold, startWindow) {
+    const targets = viewportSnapTargets(startWindow, rect);
+    let left = rect.x;
+    let top = rect.y;
+    let right = rect.x + rect.width;
+    let bottom = rect.y + rect.height;
+    let guideX = null;
+    let guideY = null;
+
+    if (side.includes('e')) {
+      const target = snapValueToTarget(right, targets.x, threshold);
+      if (target !== null && target - left >= MIN_VIEWPORT_SIZE) {
+        right = Math.round(target);
+        guideX = target;
+      }
+    } else if (side.includes('w')) {
+      const target = snapValueToTarget(left, targets.x, threshold);
+      if (target !== null && right - target >= MIN_VIEWPORT_SIZE) {
+        left = Math.round(target);
+        guideX = target;
+      }
+    }
+    if (side.includes('s')) {
+      const target = snapValueToTarget(bottom, targets.y, threshold);
+      if (target !== null && target - top >= MIN_VIEWPORT_SIZE) {
+        bottom = Math.round(target);
+        guideY = target;
+      }
+    } else if (side.includes('n')) {
+      const target = snapValueToTarget(top, targets.y, threshold);
+      if (target !== null && bottom - target >= MIN_VIEWPORT_SIZE) {
+        top = Math.round(target);
+        guideY = target;
+      }
+    }
+
+    return { rect: { x: left, y: top, width: right - left, height: bottom - top }, guideX, guideY };
+  }
+
+  // Snaps only the edges the resize handles are dragging.
+  function snapOverlayResize(overlay, direction, threshold) {
+    const targets = canvasSnapTargets();
+    const minWidth = overlay.type === 'text' ? MIN_TEXT_SIZE : MIN_IMAGE_SIZE;
+    const minHeight = overlay.type === 'text' ? MIN_TEXT_SIZE : MIN_IMAGE_SIZE;
+    let guideX = null;
+    let guideY = null;
+
+    if (direction.includes('e')) {
+      const target = snapValueToTarget(overlay.x + overlay.width, targets.x, threshold);
+      const width = target === null ? 0 : Math.round(target - overlay.x);
+      if (target !== null && width >= minWidth) {
+        overlay.width = width;
+        guideX = target;
+      }
+    } else if (direction.includes('w')) {
+      const target = snapValueToTarget(overlay.x, targets.x, threshold);
+      const width = target === null ? 0 : Math.round(overlay.x + overlay.width - target);
+      if (target !== null && width >= minWidth) {
+        overlay.x = Math.round(target);
+        overlay.width = width;
+        guideX = target;
+      }
+    }
+
+    if (direction.includes('s')) {
+      const target = snapValueToTarget(overlay.y + overlay.height, targets.y, threshold);
+      const height = target === null ? 0 : Math.round(target - overlay.y);
+      if (target !== null && height >= minHeight) {
+        overlay.height = height;
+        guideY = target;
+      }
+    } else if (direction.includes('n')) {
+      const target = snapValueToTarget(overlay.y, targets.y, threshold);
+      const height = target === null ? 0 : Math.round(overlay.y + overlay.height - target);
+      if (target !== null && height >= minHeight) {
+        overlay.y = Math.round(target);
+        overlay.height = height;
+        guideY = target;
+      }
+    }
+
+    return { guideX, guideY };
+  }
+
+  function setSnapGuides(x, y) {
+    if (x === null || x === undefined) {
+      dom.snapGuideX.hidden = true;
+    } else {
+      dom.snapGuideX.hidden = false;
+      dom.snapGuideX.style.left = `${(x / canvasWidth()) * 100}%`;
+    }
+    if (y === null || y === undefined) {
+      dom.snapGuideY.hidden = true;
+    } else {
+      dom.snapGuideY.hidden = false;
+      dom.snapGuideY.style.top = `${(y / canvasHeight()) * 100}%`;
+    }
   }
 
   function beginCropMove(event) {
@@ -1877,6 +2121,8 @@
       dom.propFontWeight.value = String(resolveFontWeight(overlay.fontWeight));
       dom.propTextColor.value = overlay.textColor;
       dom.propBgColor.value = overlay.bgColor;
+      dom.propBorderColor.value = normalizeHexColor(overlay.borderColor) || '#000000';
+      dom.propBorderWidth.value = String(clamp(Math.round(overlay.borderWidth || 0), 0, MAX_BORDER_WIDTH));
       syncFontSizeUI(overlay);
       updateSelectionMeta();
       return;
@@ -1891,6 +2137,8 @@
     dom.imageName.textContent = overlay.name;
     dom.imageName.title = overlay.name;
     dom.imageMeta.textContent = `${assetTypeLabel(asset)} · ${asset.width} × ${asset.height}${assetIsAnimated(asset) ? ` · ${assetPlayFrameCount(asset)} frames` : ''}`;
+    dom.imageBorderColor.value = normalizeHexColor(overlay.borderColor) || '#000000';
+    dom.imageBorderWidth.value = String(clamp(Math.round(overlay.borderWidth || 0), 0, MAX_BORDER_WIDTH));
     syncFrameRangeField(dom.overlayFramesField, dom.overlayFrameStart, dom.overlayFrameEnd, dom.overlayFrameTotal, asset);
     updateSelectionMeta();
   }
@@ -2145,6 +2393,8 @@
       height,
       rotation: 0,
       name: asset.name,
+      borderColor: '#000000',
+      borderWidth: 0,
       asset
     };
   }
@@ -2169,6 +2419,8 @@
       text: 'Add text',
       bgColor: '#ffffff',
       textColor: '#000000',
+      borderColor: '#000000',
+      borderWidth: 0,
       fontFamily: DEFAULT_FONT_KEY,
       fontWeight: DEFAULT_FONT_WEIGHT
     };
@@ -3085,6 +3337,7 @@
     addColor([0, 0, 0]);
     addColor(hexToRgb(state.background));
     for (const overlay of state.overlays) {
+      if (overlay.borderWidth > 0) addColor(hexToRgb(overlay.borderColor));
       if (overlay.type !== 'text') continue;
       addColor(hexToRgb(overlay.bgColor));
       addColor(hexToRgb(overlay.textColor));
@@ -3526,6 +3779,36 @@
     renderPreview();
   });
 
+  function borderWidthFromInput(input) {
+    const raw = Number(input.value);
+    return clamp(Math.round(Number.isFinite(raw) ? raw : 0), 0, MAX_BORDER_WIDTH);
+  }
+
+  function bindBorderControls(type, colorInput, widthInput) {
+    colorInput.addEventListener('input', () => {
+      const overlay = getSelectedOverlay();
+      if (!overlay || overlay.type !== type) return;
+      overlay.borderColor = colorInput.value;
+      renderPreview();
+    });
+    widthInput.addEventListener('input', () => {
+      const overlay = getSelectedOverlay();
+      if (!overlay || overlay.type !== type) return;
+      overlay.borderWidth = borderWidthFromInput(widthInput);
+      renderPreview();
+    });
+    widthInput.addEventListener('change', () => {
+      const overlay = getSelectedOverlay();
+      if (!overlay || overlay.type !== type) return;
+      overlay.borderWidth = borderWidthFromInput(widthInput);
+      widthInput.value = String(overlay.borderWidth);
+      renderPreview();
+    });
+  }
+
+  bindBorderControls('text', dom.propBorderColor, dom.propBorderWidth);
+  bindBorderControls('image', dom.imageBorderColor, dom.imageBorderWidth);
+
   dom.canvasBgColor.addEventListener('input', () => {
     const color = normalizeHexColor(dom.canvasBgColor.value);
     if (!color) return;
@@ -3602,6 +3885,8 @@
     const buttons = [
       [dom.pickTextColorBtn, 'textColor'],
       [dom.pickBgColorBtn, 'bgColor'],
+      [dom.pickBorderColorBtn, 'borderColor'],
+      [dom.pickImageBorderColorBtn, 'borderColor'],
       [dom.pickCanvasBgBtn, 'canvasBackground']
     ];
     for (const [button, property] of buttons) {
@@ -3622,6 +3907,8 @@
     if (isBusy()) return;
     if (property === 'canvasBackground') {
       if (!state.base) return;
+    } else if (property === 'borderColor') {
+      if (!getSelectedOverlay()) return;
     } else {
       const overlay = getSelectedOverlay();
       if (!overlay || overlay.type !== 'text') return;
@@ -3666,7 +3953,17 @@
     }
 
     const overlay = getOverlayById(picker.overlayId);
-    if (!overlay || overlay.type !== 'text') return;
+    if (!overlay) return;
+
+    if (picker.property === 'borderColor') {
+      overlay.borderColor = hex;
+      if (overlay.type === 'text') dom.propBorderColor.value = hex;
+      else dom.imageBorderColor.value = hex;
+      renderPreview();
+      return;
+    }
+
+    if (overlay.type !== 'text') return;
     overlay[picker.property] = hex;
     if (picker.property === 'textColor') dom.propTextColor.value = hex;
     else dom.propBgColor.value = hex;
@@ -3685,6 +3982,8 @@
 
   dom.pickTextColorBtn.addEventListener('click', () => startColorPicker('textColor'));
   dom.pickBgColorBtn.addEventListener('click', () => startColorPicker('bgColor'));
+  dom.pickBorderColorBtn.addEventListener('click', () => startColorPicker('borderColor'));
+  dom.pickImageBorderColorBtn.addEventListener('click', () => startColorPicker('borderColor'));
   dom.pickCanvasBgBtn.addEventListener('click', () => startColorPicker('canvasBackground'));
   dom.canvasShell.addEventListener('pointerdown', onScenePickerPointerDown, true);
   window.addEventListener('pointerdown', (event) => {

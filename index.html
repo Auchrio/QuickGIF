@@ -6,8 +6,8 @@
   <meta name="description" content="Browser-based GIF editor.">
   <meta name="theme-color" content="#0f1115">
   <title>QuickGIF</title>
-  <link rel="icon" href="favicon.svg?v=20270101o" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=20270101o">
+  <link rel="icon" href="favicon.svg?v=20270101r" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css?v=20270101r">
 </head>
 <body>
   <header class="topbar">
@@ -37,6 +37,8 @@
           <span class="crop-backdrop" id="cropBackdrop" aria-hidden="true" hidden></span>
           <canvas id="stageCanvas" aria-label="GIF preview"></canvas>
           <span class="crop-frame" id="cropFrame" aria-hidden="true" hidden></span>
+          <span class="snap-guide snap-guide-x" id="snapGuideX" aria-hidden="true" hidden></span>
+          <span class="snap-guide snap-guide-y" id="snapGuideY" aria-hidden="true" hidden></span>
           <div class="selection" id="selection" hidden>
             <span class="handle handle-nw" data-dir="nw" aria-hidden="true"></span>
             <span class="handle handle-n" data-dir="n" aria-hidden="true"></span>
@@ -195,6 +197,21 @@
               </div>
             </div>
           </div>
+          <div class="field-row">
+            <div class="field">
+              <span>Border color</span>
+              <div class="color-control">
+                <input type="color" id="propBorderColor" value="#000000" aria-label="Border color">
+                <button type="button" class="pick-btn" id="pickBorderColorBtn" title="Pick color from scene" aria-label="Pick border color from scene" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 22 1-1h3l9-9M3 21v-3l9-9M15 6l3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="field">
+              <span>Border width</span>
+              <input type="number" id="propBorderWidth" min="0" max="200" step="1" value="0" aria-label="Border width in pixels" title="0 hides the border">
+            </div>
+          </div>
           <div class="field">
             <span>Size</span>
             <div class="size-row">
@@ -226,6 +243,21 @@
               <span class="frame-range-sep">to</span>
               <input type="number" id="overlayFrameEnd" min="1" step="1" value="1" aria-label="Last included frame">
               <span class="frame-range-total" id="overlayFrameTotal"></span>
+            </div>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <span>Border color</span>
+              <div class="color-control">
+                <input type="color" id="imageBorderColor" value="#000000" aria-label="Border color">
+                <button type="button" class="pick-btn" id="pickImageBorderColorBtn" title="Pick color from scene" aria-label="Pick border color from scene" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 22 1-1h3l9-9M3 21v-3l9-9M15 6l3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="field">
+              <span>Border width</span>
+              <input type="number" id="imageBorderWidth" min="0" max="200" step="1" value="0" aria-label="Border width in pixels" title="0 hides the border">
             </div>
           </div>
           <div class="inspector-actions">
@@ -310,7 +342,7 @@
 
   <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
 
-  <script src="vendor/gif-libs.min.js?v=20270101o"></script>
-  <script src="app.js?v=20270101o"></script>
+  <script src="vendor/gif-libs.min.js?v=20270101r"></script>
+  <script src="app.js?v=20270101r"></script>
 </body>
 </html>
