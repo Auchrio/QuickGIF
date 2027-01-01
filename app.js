@@ -23,6 +23,13 @@
   const DEFAULT_BACKGROUND = '#ffffff';
   const MAX_CANVAS_SIDE = 4096;
   const MAX_CLIPBOARD_HTML_BYTES = 8 * 1024 * 1024;
+  const PROXY_TIMEOUT_MS = 25000;
+  const CORS_PROXY_BUILDERS = [
+    (url) => `https://cors.eu.org/${encodeURIComponent(url)}`,
+    (url) => `https://test.cors.workers.dev/?${encodeURIComponent(url)}`,
+    (url) => `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
+    (url) => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(url)}`
+  ];
   const TRASH_ICON =
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.9 12h9.2l.9-12M10 11v4.5M14 11v4.5"/></svg>';
 
@@ -1784,29 +1791,68 @@
     return null;
   }
 
-  async function fetchBlobFromUrl(urlString) {
-    let response;
+  async function fetchWithTimeout(urlString, options = {}, timeoutMs = PROXY_TIMEOUT_MS) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
-      response = await fetch(urlString, { credentials: 'omit', referrerPolicy: 'no-referrer' });
-    } catch (error) {
-      console.warn('Could not fetch pasted link', error);
-      throw new Error('Could not fetch that link. The server may not allow cross-origin requests.');
+      return await fetch(urlString, { ...options, signal: controller.signal });
+    } finally {
+      window.clearTimeout(timer);
     }
+  }
 
+  async function readResponseBlob(response, finalUrl) {
     if (!response.ok) {
       throw new Error(`Could not fetch that link (HTTP ${response.status}).`);
     }
-
     const blob = await response.blob();
     if (!blob || blob.size === 0) {
       throw new Error('That link did not return a file.');
     }
-
     return {
       blob,
-      finalUrl: response.url || urlString,
+      finalUrl: finalUrl || response.url,
       contentType: (blob.type || response.headers.get('content-type') || '').toLowerCase()
     };
+  }
+
+  async function fetchDirectBlob(urlString) {
+    let response;
+    try {
+      response = await fetch(urlString, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+    } catch (error) {
+      console.warn('Could not fetch link directly', error);
+      throw new Error('Could not fetch that link directly. The server may not allow cross-origin requests.');
+    }
+    return readResponseBlob(response, response.url || urlString);
+  }
+
+  async function fetchViaCorsProxy(urlString) {
+    let lastError = null;
+    for (const buildProxyUrl of CORS_PROXY_BUILDERS) {
+      const proxyUrl = buildProxyUrl(urlString);
+      try {
+        const response = await fetchWithTimeout(proxyUrl, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+        return await readResponseBlob(response, urlString);
+      } catch (error) {
+        console.warn('CORS proxy failed', proxyUrl, error);
+        lastError = error;
+      }
+    }
+    throw new Error(
+      `Could not fetch that link. The server may not allow cross-origin requests, and the CORS proxies failed${
+        lastError && lastError.message ? ` (${lastError.message})` : ''
+      }.`
+    );
+  }
+
+  async function fetchBlobFromUrl(urlString) {
+    try {
+      return await fetchDirectBlob(urlString);
+    } catch (error) {
+      console.warn('Direct fetch failed, trying CORS proxies', error);
+      return fetchViaCorsProxy(urlString);
+    }
   }
 
   function isHtmlContentType(contentType) {

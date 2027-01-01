@@ -83,10 +83,12 @@ THIRD_PARTY_NOTICES.md      Licenses for vendored libraries
 - Inputs: GIF (`GIF87a`/`GIF89a`), PNG (first frame only for APNG), and MP4 videos supported by the browser's video decoder.
 - Canvas width and height are each capped at 4096 px when extending.
 - MP4 clips are sampled at up to 15 fps, capped at 180 frames, and scaled to at most 480 px on the longest side. Longer clips still loop over their full duration at a lower effective frame rate. Audio is ignored.
-- Pasted links must be reachable from the browser and allow cross-origin (CORS) fetching. Discord media links, Giphy page links, and Tenor page links work (Giphy and Tenor pages are resolved to their direct CORS-enabled GIF media without fetching the HTML page). Other sites that block cross-origin requests cannot be fetched by a static browser app without a CORS proxy or backend.
+- Pasted links must be reachable from the browser and allow cross-origin (CORS) fetching. Discord media links, Giphy page links, and Tenor page links work (Giphy and Tenor pages are resolved to their direct CORS-enabled GIF media without fetching the HTML page).
+- When a link blocks direct cross-origin requests, the app automatically retries the link through public CORS proxies. This sends the pasted URL to those third-party proxy services. You can replace the proxy list in `CORS_PROXY_BUILDERS` in `app.js` with your own proxy if you prefer.
 - Screen color picking uses the EyeDropper API, which requires a supporting browser (Chromium-based) and a secure context (HTTPS or localhost).
 - A browser's native right-click **Copy image** only copies the first frame of an animated GIF. Use the render preview's **Copy GIF** for rich/HTML targets or **Save GIF** for apps that require a bitmap or `.gif` file.
 - GIFs over 8 MB are copied as the first-frame PNG; use **Save GIF** for the full animation.
+- Public CORS proxies can be slow, rate-limited, or unavailable. The app tries several in order and reports an error if all fail.
 - Large GIFs are limited by browser canvas memory and processing time.
 - Editor state is not saved across reloads.
 
