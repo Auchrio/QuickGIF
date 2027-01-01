@@ -4,7 +4,7 @@ Static browser-based GIF editor built with plain HTML, CSS, and JavaScript. No b
 
 ## Features
 
-- Open, drop, or paste a GIF, PNG, or MP4 clip as the base media. Pasting a media URL (for example a Discord GIF link, MP4 link, or Giphy page link) also works.
+- Open, drop, or paste a GIF, PNG, or MP4 clip as the base media. Pasting a media URL (for example a Discord GIF link, MP4 link, Giphy page link, or Tenor page link) also works.
 - Add text boxes with a white background. Text boxes can be moved, resized, rotated, and edited (text, font weight, text color, background color). Text defaults to black and automatically uses the largest font size that fits the box.
 - Text and background color controls each include a screen color picker button (EyeDropper API) where supported by the browser.
 - Add GIF, PNG, or MP4 overlays on top of the base by file, file drop, clipboard media, or media URL. Animated GIFs and MP4 clips play, loop, and keep their transparency. Overlays can be moved, resized, and rotated.
@@ -83,7 +83,7 @@ THIRD_PARTY_NOTICES.md      Licenses for vendored libraries
 - Inputs: GIF (`GIF87a`/`GIF89a`), PNG (first frame only for APNG), and MP4 videos supported by the browser's video decoder.
 - Canvas width and height are each capped at 4096 px when extending.
 - MP4 clips are sampled at up to 15 fps, capped at 180 frames, and scaled to at most 480 px on the longest side. Longer clips still loop over their full duration at a lower effective frame rate. Audio is ignored.
-- Pasted links must be reachable from the browser and allow cross-origin (CORS) fetching. Discord media links and Giphy page links work (Giphy pages are resolved to their direct GIF media).
+- Pasted links must be reachable from the browser and allow cross-origin (CORS) fetching. Discord media links, Giphy page links, and Tenor page links work (Giphy and Tenor pages are resolved to their direct CORS-enabled GIF media without fetching the HTML page). Other sites that block cross-origin requests cannot be fetched by a static browser app without a CORS proxy or backend.
 - Screen color picking uses the EyeDropper API, which requires a supporting browser (Chromium-based) and a secure context (HTTPS or localhost).
 - A browser's native right-click **Copy image** only copies the first frame of an animated GIF. Use the render preview's **Copy GIF** for rich/HTML targets or **Save GIF** for apps that require a bitmap or `.gif` file.
 - GIFs over 8 MB are copied as the first-frame PNG; use **Save GIF** for the full animation.

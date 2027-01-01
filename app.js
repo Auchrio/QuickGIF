@@ -1683,6 +1683,65 @@
     return `https://media.giphy.com/media/${id}/giphy.gif`;
   }
 
+  function extractTenorId(url) {
+    const segments = url.pathname.split('/').filter(Boolean);
+    let candidate = null;
+    const kindIndex = segments.findIndex((segment) => {
+      const lower = segment.toLowerCase();
+      return lower === 'view' || lower === 'embed';
+    });
+    if (kindIndex !== -1) candidate = segments[kindIndex + 1] || null;
+    if (!candidate) {
+      const last = segments[segments.length - 1] || '';
+      if (/^\d{8,}$/.test(last)) candidate = last;
+    }
+    if (!candidate) return null;
+
+    let decoded = candidate;
+    try {
+      decoded = decodeURIComponent(candidate);
+    } catch (error) {
+      // Keep the raw segment.
+    }
+    decoded = decoded.replace(/\.(?:gif|mp4|webp|png)$/i, '');
+    const match = /(?:^|-)(\d{8,})$/.exec(decoded);
+    return match ? match[1] : null;
+  }
+
+  function encodeTenorMediaHash(idString) {
+    let value;
+    try {
+      value = BigInt(idString);
+    } catch (error) {
+      return null;
+    }
+    if (value < 0n || value > 0xffffffffffffffffn) return null;
+    const bytes = new Uint8Array(8);
+    for (let index = 7; index >= 0; index -= 1) {
+      bytes[index] = Number(value & 0xffn);
+      value >>= 8n;
+    }
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function resolveTenorMediaUrl(urlString) {
+    let url;
+    try {
+      url = new URL(urlString);
+    } catch (error) {
+      return null;
+    }
+    const host = url.hostname.toLowerCase();
+    if (host !== 'tenor.com' && host !== 'www.tenor.com') return null;
+    const id = extractTenorId(url);
+    if (!id) return null;
+    const hash = encodeTenorMediaHash(id);
+    if (!hash) return null;
+    return `https://media.tenor.com/${hash}AAAAC/tenor.gif`;
+  }
+
   function extractMediaUrlFromHtml(html, pageUrl) {
     let doc;
     try {
@@ -1755,11 +1814,11 @@
   }
 
   async function fetchImageFileFromUrl(urlString) {
-    const giphyMedia = resolveGiphyMediaUrl(urlString);
+    const knownMedia = resolveGiphyMediaUrl(urlString) || resolveTenorMediaUrl(urlString);
     let result;
-    if (giphyMedia) {
+    if (knownMedia) {
       try {
-        result = await fetchBlobFromUrl(giphyMedia);
+        result = await fetchBlobFromUrl(knownMedia);
       } catch (error) {
         result = await fetchBlobFromUrl(urlString);
       }
@@ -1777,7 +1836,7 @@
       }
     }
 
-    const fileUrl = result.finalUrl || giphyMedia || urlString;
+    const fileUrl = result.finalUrl || knownMedia || urlString;
     return new File([result.blob], filenameFromUrl(fileUrl), { type: result.blob.type || 'application/octet-stream' });
   }
 
