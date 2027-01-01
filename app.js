@@ -102,16 +102,18 @@
     frameCropPlayhead: document.getElementById('frameCropPlayhead'),
     frameCropRange: document.getElementById('frameCropRange'),
     overlayCropBtn: document.getElementById('overlayCropBtn'),
-    overlayCropMenu: document.getElementById('overlayCropMenu'),
+    overlayCropModal: document.getElementById('overlayCropModal'),
     overlayCropTitle: document.getElementById('overlayCropTitle'),
     overlayCropSize: document.getElementById('overlayCropSize'),
-    overlayCropX: document.getElementById('overlayCropX'),
-    overlayCropY: document.getElementById('overlayCropY'),
-    overlayCropW: document.getElementById('overlayCropW'),
-    overlayCropH: document.getElementById('overlayCropH'),
+    overlayCropStage: document.getElementById('overlayCropStage'),
+    overlayCropCanvas: document.getElementById('overlayCropCanvas'),
+    overlayCropFrame: document.getElementById('overlayCropFrame'),
+    overlayCropReadout: document.getElementById('overlayCropReadout'),
+    overlayCropHandles: Array.from(document.querySelectorAll('.crop-handle')),
     overlayTrimBtn: document.getElementById('overlayTrimBtn'),
     overlayCropResetBtn: document.getElementById('overlayCropResetBtn'),
-    overlayCropDoneBtn: document.getElementById('overlayCropDoneBtn'),
+    overlayCropCancelBtn: document.getElementById('overlayCropCancelBtn'),
+    overlayCropApplyBtn: document.getElementById('overlayCropApplyBtn'),
     stageMeta: document.getElementById('stageMeta'),
     layerCount: document.getElementById('layerCount'),
     layerList: document.getElementById('layerList'),
@@ -195,6 +197,9 @@
     frameDrag: null,
     frameSeek: null,
     overlayCrop: null,
+    overlayCropScale: 1,
+    overlayCropDrag: null,
+    overlayCropAnimId: 0,
     dragDepth: 0
   };
 
@@ -1857,8 +1862,8 @@
 
   function updateInspector() {
     const overlay = getSelectedOverlay();
-    if (state.overlayCrop !== null && (!overlay || overlay.type !== 'image' || overlay.id !== state.overlayCrop)) {
-      closeOverlayCropMenu();
+    if (state.overlayCrop && (!overlay || overlay.type !== 'image' || overlay.id !== state.overlayCrop.overlayId)) {
+      closeOverlayCropPopup();
     }
     dom.inspectorEmpty.hidden = Boolean(overlay);
     dom.textInspector.hidden = !overlay || overlay.type !== 'text';
@@ -2254,95 +2259,10 @@
   }
 
   function overlayCropTarget() {
-    if (state.overlayCrop === null) return null;
-    const overlay = getOverlayById(state.overlayCrop);
+    if (!state.overlayCrop) return null;
+    const overlay = getOverlayById(state.overlayCrop.overlayId);
     if (!overlay || overlay.type !== 'image') return null;
     return overlay;
-  }
-
-  function syncOverlayCropMenu(skipFocused) {
-    const overlay = overlayCropTarget();
-    if (!overlay) return;
-    const asset = overlay.asset;
-    const crop = overlayCropRect(overlay);
-    dom.overlayCropTitle.textContent = overlay.name;
-    dom.overlayCropSize.textContent = `${asset.width} × ${asset.height}`;
-    dom.overlayCropX.max = String(asset.width - 1);
-    dom.overlayCropY.max = String(asset.height - 1);
-    dom.overlayCropW.max = String(asset.width);
-    dom.overlayCropH.max = String(asset.height);
-    const set = (input, value) => {
-      if (skipFocused && document.activeElement === input) return;
-      input.value = String(value);
-    };
-    set(dom.overlayCropX, crop.x);
-    set(dom.overlayCropY, crop.y);
-    set(dom.overlayCropW, crop.width);
-    set(dom.overlayCropH, crop.height);
-  }
-
-  function closeOverlayCropMenu() {
-    if (state.overlayCrop === null) return;
-    state.overlayCrop = null;
-    dom.overlayCropMenu.hidden = true;
-    dom.overlayCropMenu.style.left = '';
-    dom.overlayCropMenu.style.top = '';
-    dom.overlayCropBtn.setAttribute('aria-expanded', 'false');
-  }
-
-  function openOverlayCropMenu() {
-    const overlay = getSelectedOverlay();
-    if (!overlay || overlay.type !== 'image' || isBusy()) return;
-    if (state.overlayCrop === overlay.id) {
-      closeOverlayCropMenu();
-      return;
-    }
-    state.overlayCrop = overlay.id;
-    dom.overlayCropBtn.setAttribute('aria-expanded', 'true');
-    syncOverlayCropMenu(false);
-    dom.overlayCropMenu.hidden = false;
-    const button = dom.overlayCropBtn.getBoundingClientRect();
-    const menu = dom.overlayCropMenu.getBoundingClientRect();
-    const left = Math.max(8, button.left - menu.width - 10);
-    const top = clamp(button.top, 8, Math.max(8, window.innerHeight - menu.height - 8));
-    dom.overlayCropMenu.style.left = `${Math.round(left)}px`;
-    dom.overlayCropMenu.style.top = `${Math.round(top)}px`;
-  }
-
-  function refreshCroppedOverlay(overlay) {
-    syncOverlayCropMenu(false);
-    updateSelectionBox();
-    updateSelectionMeta();
-    renderPreview();
-  }
-
-  function applyOverlayCropInputs(skipFocused) {
-    const overlay = overlayCropTarget();
-    if (!overlay) return;
-    const asset = overlay.asset;
-    const current = overlayCropRect(overlay);
-    const read = (input, fallback) => {
-      const value = Math.round(Number(input.value));
-      return input.value !== '' && Number.isFinite(value) ? value : fallback;
-    };
-    const crop = {
-      x: clamp(read(dom.overlayCropX, current.x), 0, asset.width - 1),
-      y: clamp(read(dom.overlayCropY, current.y), 0, asset.height - 1)
-    };
-    crop.width = clamp(read(dom.overlayCropW, current.width), 1, asset.width - crop.x);
-    crop.height = clamp(read(dom.overlayCropH, current.height), 1, asset.height - crop.y);
-    setOverlayCrop(overlay, crop);
-    syncOverlayCropMenu(skipFocused);
-    updateSelectionBox();
-    updateSelectionMeta();
-    renderPreview();
-  }
-
-  function resetOverlayCrop() {
-    const overlay = overlayCropTarget();
-    if (!overlay) return;
-    setOverlayCrop(overlay, { x: 0, y: 0, width: overlay.asset.width, height: overlay.asset.height });
-    refreshCroppedOverlay(overlay);
   }
 
   function opaqueFrameBounds(asset) {
@@ -2370,15 +2290,113 @@
     return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
   }
 
-  function trimOverlayTransparency() {
+  function updateOverlayCropFrameUI() {
+    const session = state.overlayCrop;
+    if (!session) return;
+    const scale = state.overlayCropScale || 1;
+    const { rect } = session;
+    dom.overlayCropFrame.style.left = `${rect.x * scale}px`;
+    dom.overlayCropFrame.style.top = `${rect.y * scale}px`;
+    dom.overlayCropFrame.style.width = `${Math.max(1, rect.width * scale)}px`;
+    dom.overlayCropFrame.style.height = `${Math.max(1, rect.height * scale)}px`;
+    dom.overlayCropReadout.textContent = `Crop ${rect.x}, ${rect.y} · ${rect.width} × ${rect.height} px`;
+  }
+
+  function drawOverlayCropPreview(time) {
     const overlay = overlayCropTarget();
     if (!overlay) return;
+    const asset = overlay.asset;
+    const ctx = dom.overlayCropCanvas.getContext('2d');
+    ctx.clearRect(0, 0, asset.width, asset.height);
+    const frame = pickFrame(asset, time);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(frame.canvas, 0, 0, asset.width, asset.height);
+  }
+
+  function stopOverlayCropPreview() {
+    if (state.overlayCropAnimId) {
+      cancelAnimationFrame(state.overlayCropAnimId);
+      state.overlayCropAnimId = 0;
+    }
+  }
+
+  function startOverlayCropPreview() {
+    stopOverlayCropPreview();
+    const overlay = overlayCropTarget();
+    if (!overlay) return;
+    if (!assetIsAnimated(overlay.asset)) {
+      drawOverlayCropPreview(0);
+      return;
+    }
+    const step = () => {
+      if (!state.overlayCrop) return;
+      drawOverlayCropPreview(performance.now());
+      state.overlayCropAnimId = requestAnimationFrame(step);
+    };
+    state.overlayCropAnimId = requestAnimationFrame(step);
+  }
+
+  function openOverlayCropPopup() {
+    const overlay = getSelectedOverlay();
+    if (!overlay || overlay.type !== 'image' || isBusy()) return;
+    const asset = overlay.asset;
+    const scale = Math.max(0.05, Math.min(420 / asset.width, 360 / asset.height, 4));
+    state.overlayCropScale = scale;
+    state.overlayCrop = { overlayId: overlay.id, rect: overlayCropRect(overlay) };
+    dom.overlayCropTitle.textContent = `Crop ${overlay.name}`;
+    dom.overlayCropSize.textContent = `${asset.width} × ${asset.height} px`;
+    dom.overlayCropCanvas.width = asset.width;
+    dom.overlayCropCanvas.height = asset.height;
+    dom.overlayCropCanvas.style.imageRendering = scale > 1.5 ? 'pixelated' : 'auto';
+    dom.overlayCropStage.style.width = `${Math.max(1, Math.round(asset.width * scale))}px`;
+    dom.overlayCropStage.style.height = `${Math.max(1, Math.round(asset.height * scale))}px`;
+    updateOverlayCropFrameUI();
+    dom.overlayCropModal.hidden = false;
+    dom.overlayCropBtn.setAttribute('aria-expanded', 'true');
+    startOverlayCropPreview();
+    dom.overlayCropApplyBtn.focus({ preventScroll: true });
+  }
+
+  function closeOverlayCropPopup(restoreFocus) {
+    if (!state.overlayCrop) return;
+    if (state.overlayCropDrag) endOverlayCropDrag();
+    stopOverlayCropPreview();
+    state.overlayCrop = null;
+    dom.overlayCropModal.hidden = true;
+    dom.overlayCropBtn.setAttribute('aria-expanded', 'false');
+    if (restoreFocus && !dom.imageInspector.hidden) dom.overlayCropBtn.focus({ preventScroll: true });
+  }
+
+  function applyOverlayCropPopup() {
+    const session = state.overlayCrop;
+    const overlay = overlayCropTarget();
+    if (!session || !overlay) return;
+    setOverlayCrop(overlay, session.rect);
+    updateSelectionBox();
+    updateSelectionMeta();
+    renderPreview();
+    closeOverlayCropPopup(true);
+  }
+
+  function resetOverlayCropPopup() {
+    const session = state.overlayCrop;
+    const overlay = overlayCropTarget();
+    if (!session || !overlay) return;
+    session.rect = { x: 0, y: 0, width: overlay.asset.width, height: overlay.asset.height };
+    updateOverlayCropFrameUI();
+  }
+
+  function trimOverlayTransparency() {
+    const session = state.overlayCrop;
+    const overlay = overlayCropTarget();
+    if (!session || !overlay) return;
     const bounds = opaqueFrameBounds(overlay.asset);
     if (!bounds) {
       showToast('This overlay is fully transparent, so there is nothing to trim.', 'info');
       return;
     }
-    const current = overlayCropRect(overlay);
+    const current = session.rect;
     const left = Math.max(bounds.x, current.x);
     const top = Math.max(bounds.y, current.y);
     const right = Math.min(bounds.x + bounds.width, current.x + current.width);
@@ -2397,8 +2415,66 @@
       showToast('This overlay has no transparent edges to trim.', 'info');
       return;
     }
-    setOverlayCrop(overlay, next);
-    refreshCroppedOverlay(overlay);
+    session.rect = next;
+    updateOverlayCropFrameUI();
+  }
+
+  function beginOverlayCropDrag(event, dir) {
+    const session = state.overlayCrop;
+    if (!session) return;
+    if (event.button !== undefined && event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    state.overlayCropDrag = {
+      dir,
+      startClient: { x: event.clientX, y: event.clientY },
+      original: { ...session.rect },
+      scale: state.overlayCropScale || 1
+    };
+    document.body.style.cursor = dir === 'move' ? 'grabbing' : 'default';
+    window.addEventListener('pointermove', onOverlayCropDragMove);
+    window.addEventListener('pointerup', endOverlayCropDrag);
+    window.addEventListener('pointercancel', endOverlayCropDrag);
+  }
+
+  function onOverlayCropDragMove(event) {
+    const drag = state.overlayCropDrag;
+    const session = state.overlayCrop;
+    const overlay = overlayCropTarget();
+    if (!drag || !session || !overlay) return;
+    event.preventDefault();
+    const asset = overlay.asset;
+    const dx = (event.clientX - drag.startClient.x) / drag.scale;
+    const dy = (event.clientY - drag.startClient.y) / drag.scale;
+    const original = drag.original;
+    let left = original.x;
+    let top = original.y;
+    let right = original.x + original.width;
+    let bottom = original.y + original.height;
+
+    if (drag.dir === 'move') {
+      left = clamp(Math.round(original.x + dx), 0, Math.max(0, asset.width - original.width));
+      top = clamp(Math.round(original.y + dy), 0, Math.max(0, asset.height - original.height));
+      right = left + original.width;
+      bottom = top + original.height;
+    } else {
+      if (drag.dir.includes('e')) right = clamp(Math.round(right + dx), left + 1, asset.width);
+      if (drag.dir.includes('w')) left = clamp(Math.round(left + dx), 0, right - 1);
+      if (drag.dir.includes('s')) bottom = clamp(Math.round(bottom + dy), top + 1, asset.height);
+      if (drag.dir.includes('n')) top = clamp(Math.round(top + dy), 0, bottom - 1);
+    }
+
+    session.rect = { x: left, y: top, width: right - left, height: bottom - top };
+    updateOverlayCropFrameUI();
+  }
+
+  function endOverlayCropDrag() {
+    if (!state.overlayCropDrag) return;
+    state.overlayCropDrag = null;
+    document.body.style.cursor = '';
+    window.removeEventListener('pointermove', onOverlayCropDragMove);
+    window.removeEventListener('pointerup', endOverlayCropDrag);
+    window.removeEventListener('pointercancel', endOverlayCropDrag);
   }
 
   // ---------- Opening files and adding overlays ----------
@@ -2436,7 +2512,7 @@
     if (state.drag) onDragEnd();
     endFrameDrag();
     endFrameSeekDrag();
-    closeOverlayCropMenu();
+    closeOverlayCropPopup();
     state.frameTarget = null;
     cancelColorPicker();
     closeRenderOverlay();
@@ -3622,23 +3698,16 @@
   dom.removeTextBtn.addEventListener('click', deleteSelectedOverlay);
   dom.removeImageBtn.addEventListener('click', deleteSelectedOverlay);
 
-  dom.overlayCropBtn.addEventListener('click', openOverlayCropMenu);
-  dom.overlayCropDoneBtn.addEventListener('click', closeOverlayCropMenu);
-  dom.overlayCropResetBtn.addEventListener('click', resetOverlayCrop);
+  dom.overlayCropBtn.addEventListener('click', openOverlayCropPopup);
+  dom.overlayCropCancelBtn.addEventListener('click', () => closeOverlayCropPopup(true));
+  dom.overlayCropApplyBtn.addEventListener('click', applyOverlayCropPopup);
+  dom.overlayCropResetBtn.addEventListener('click', resetOverlayCropPopup);
   dom.overlayTrimBtn.addEventListener('click', trimOverlayTransparency);
 
-  for (const input of [dom.overlayCropX, dom.overlayCropY, dom.overlayCropW, dom.overlayCropH]) {
-    input.addEventListener('input', () => applyOverlayCropInputs(true));
-    input.addEventListener('change', () => applyOverlayCropInputs(false));
+  dom.overlayCropFrame.addEventListener('pointerdown', (event) => beginOverlayCropDrag(event, 'move'));
+  for (const handle of dom.overlayCropHandles) {
+    handle.addEventListener('pointerdown', (event) => beginOverlayCropDrag(event, handle.dataset.dir));
   }
-
-  window.addEventListener('pointerdown', (event) => {
-    if (state.overlayCrop === null) return;
-    const target = event.target;
-    if (target instanceof Node && dom.overlayCropMenu.contains(target)) return;
-    if (target instanceof Element && target.closest('#overlayCropBtn')) return;
-    closeOverlayCropMenu();
-  }, true);
 
   window.addEventListener('paste', handlePasteEvent);
 
@@ -3659,9 +3728,11 @@
       }
       return;
     }
-    if (state.overlayCrop !== null && event.key === 'Escape') {
-      event.preventDefault();
-      closeOverlayCropMenu();
+    if (!dom.overlayCropModal.hidden) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeOverlayCropPopup(true);
+      }
       return;
     }
     if (!state.base || isTypingTarget(event.target) || isBusy()) return;
