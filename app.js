@@ -10,12 +10,18 @@
   const { parseGIF, decompressFrames, GIFEncoder, quantize, applyPalette } = GifLib;
 
   const FONT_FAMILY = '"Segoe UI", "Helvetica Neue", Arial, sans-serif';
-  const FONT_WEIGHT = 700;
-  const MIN_FONT_SIZE = 8;
-  const MAX_FONT_SIZE = 300;
+  const DEFAULT_FONT_WEIGHT = 800;
+  const FONT_WEIGHTS = [400, 500, 600, 700, 800, 900];
+  const MIN_FONT_SIZE = 4;
+  const LINE_HEIGHT = 1.22;
   const MIN_TEXT_WIDTH = 48;
   const MIN_TEXT_HEIGHT = 32;
   const MIN_IMAGE_SIZE = 24;
+  const MP4_FPS = 15;
+  const MP4_MAX_FRAMES = 180;
+  const MP4_MAX_SIDE = 480;
+  const DEFAULT_BACKGROUND = '#ffffff';
+  const MAX_CANVAS_SIDE = 4096;
   const TRASH_ICON =
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.9 12h9.2l.9-12M10 11v4.5M14 11v4.5"/></svg>';
 
@@ -27,7 +33,7 @@
     openBtn: document.getElementById('openBtn'),
     addTextBtn: document.getElementById('addTextBtn'),
     addOverlayBtn: document.getElementById('addOverlayBtn'),
-    exportBtn: document.getElementById('exportBtn'),
+    copyBtn: document.getElementById('copyBtn'),
     closeBtn: document.getElementById('closeBtn'),
     baseFileInput: document.getElementById('baseFileInput'),
     overlayFileInput: document.getElementById('overlayFileInput'),
@@ -36,19 +42,24 @@
     stageCanvas: document.getElementById('stageCanvas'),
     selection: document.getElementById('selection'),
     handles: Array.from(document.querySelectorAll('.handle')),
+    extendDots: Array.from(document.querySelectorAll('.extend-dot')),
     playToggle: document.getElementById('playToggle'),
     frameReadout: document.getElementById('frameReadout'),
     stageMeta: document.getElementById('stageMeta'),
     layerCount: document.getElementById('layerCount'),
     layerList: document.getElementById('layerList'),
+    canvasBgColor: document.getElementById('canvasBgColor'),
+    pickCanvasBgBtn: document.getElementById('pickCanvasBgBtn'),
     inspectorEmpty: document.getElementById('inspectorEmpty'),
     textInspector: document.getElementById('textInspector'),
     imageInspector: document.getElementById('imageInspector'),
     propText: document.getElementById('propText'),
+    propFontWeight: document.getElementById('propFontWeight'),
     propTextColor: document.getElementById('propTextColor'),
     propBgColor: document.getElementById('propBgColor'),
-    fontSizeRange: document.getElementById('fontSizeRange'),
-    fontSizeNumber: document.getElementById('fontSizeNumber'),
+    pickTextColorBtn: document.getElementById('pickTextColorBtn'),
+    pickBgColorBtn: document.getElementById('pickBgColorBtn'),
+    rotateHandle: document.getElementById('rotateHandle'),
     textSelectionMeta: document.getElementById('textSelectionMeta'),
     imageSelectionMeta: document.getElementById('imageSelectionMeta'),
     imageThumb: document.getElementById('imageThumb'),
@@ -72,6 +83,8 @@
     base: null,
     overlays: [],
     selectedId: null,
+    padding: { top: 0, right: 0, bottom: 0, left: 0 },
+    background: DEFAULT_BACKGROUND,
     nextOverlayId: 1,
     timeline: [],
     timelineDuration: 0,
@@ -80,7 +93,7 @@
     playOrigin: 0,
     rafId: 0,
     loading: false,
-    exporting: false,
+    copying: false,
     drag: null,
     dragDepth: 0
   };
@@ -98,14 +111,35 @@
     return canvas;
   }
 
+  function canvasWidth() {
+    return state.base ? state.base.width + state.padding.left + state.padding.right : 0;
+  }
+
+  function canvasHeight() {
+    return state.base ? state.base.height + state.padding.top + state.padding.bottom : 0;
+  }
+
+  function syncCanvasSize() {
+    if (!state.base) return;
+    const width = canvasWidth();
+    const height = canvasHeight();
+    if (dom.stageCanvas.width !== width) dom.stageCanvas.width = width;
+    if (dom.stageCanvas.height !== height) dom.stageCanvas.height = height;
+  }
+
   function isTypingTarget(target) {
     if (!(target instanceof Element)) return false;
     const tag = target.tagName;
     return tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || target.isContentEditable;
   }
 
+  function blurTypingTarget() {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && isTypingTarget(active)) active.blur();
+  }
+
   function isBusy() {
-    return state.loading || state.exporting;
+    return state.loading || state.copying;
   }
 
   function nextFrame() {
@@ -214,6 +248,11 @@
     }
     const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
     if (bytes.length >= 8 && pngSignature.every((byte, index) => bytes[index] === byte)) return 'png';
+    for (let offset = 4; offset + 4 <= Math.min(bytes.length, 64); offset += 1) {
+      if (bytes[offset] === 0x66 && bytes[offset + 1] === 0x74 && bytes[offset + 2] === 0x79 && bytes[offset + 3] === 0x70) {
+        return 'mp4';
+      }
+    }
     return null;
   }
 
@@ -307,13 +346,144 @@
     }
   }
 
-  async function loadAsset(file) {
-    if (!file) throw new Error('No image was provided.');
+  function waitForVideoReady(video) {
+    return new Promise((resolve, reject) => {
+      let timeoutId = 0;
+      const cleanup = () => {
+        video.removeEventListener('loadeddata', onReady);
+        video.removeEventListener('error', onError);
+        window.clearTimeout(timeoutId);
+      };
+      const onReady = () => {
+        cleanup();
+        resolve();
+      };
+      const onError = () => {
+        cleanup();
+        reject(new Error('This MP4 could not be decoded by this browser.'));
+      };
+      if (video.readyState >= 2) {
+        resolve();
+        return;
+      }
+      video.addEventListener('loadeddata', onReady);
+      video.addEventListener('error', onError);
+      timeoutId = window.setTimeout(() => {
+        cleanup();
+        reject(new Error('Timed out loading this MP4.'));
+      }, 15000);
+    });
+  }
+
+  function seekVideo(video, time) {
+    return new Promise((resolve, reject) => {
+      let timeoutId = 0;
+      const cleanup = () => {
+        video.removeEventListener('seeked', onSeeked);
+        video.removeEventListener('error', onError);
+        window.clearTimeout(timeoutId);
+      };
+      const onSeeked = () => {
+        cleanup();
+        resolve();
+      };
+      const onError = () => {
+        cleanup();
+        reject(new Error('This MP4 could not be decoded by this browser.'));
+      };
+      video.addEventListener('seeked', onSeeked);
+      video.addEventListener('error', onError);
+      timeoutId = window.setTimeout(() => {
+        cleanup();
+        reject(new Error('Timed out while reading this MP4.'));
+      }, 5000);
+      try {
+        video.currentTime = time;
+      } catch (error) {
+        cleanup();
+        reject(error);
+      }
+    });
+  }
+
+  async function decodeMp4Asset(bytes, name, onProgress) {
+    const blob = new Blob([bytes], { type: 'video/mp4' });
+    const url = URL.createObjectURL(blob);
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;';
+    document.body.append(video);
+
+    try {
+      const ready = waitForVideoReady(video);
+      video.src = url;
+      video.load();
+      await ready;
+
+      const sourceWidth = video.videoWidth;
+      const sourceHeight = video.videoHeight;
+      if (!sourceWidth || !sourceHeight) throw new Error('This MP4 has invalid dimensions.');
+      const duration = video.duration;
+      if (!Number.isFinite(duration) || duration <= 0) {
+        throw new Error('Could not read the duration of this MP4.');
+      }
+
+      const scale = Math.min(1, MP4_MAX_SIDE / Math.max(sourceWidth, sourceHeight));
+      const width = Math.max(1, Math.round(sourceWidth * scale));
+      const height = Math.max(1, Math.round(sourceHeight * scale));
+      const frameCount = Math.max(2, Math.min(MP4_MAX_FRAMES, Math.round(duration * MP4_FPS)));
+      const delay = Math.max(20, Math.round(((duration * 1000) / frameCount) / 10) * 10);
+      const frames = [];
+
+      if (onProgress) onProgress(`Extracting frame 1 of ${frameCount}…`, 0);
+      for (let index = 0; index < frameCount; index += 1) {
+        if (index > 0) {
+          const time = Math.min((index / frameCount) * duration, Math.max(0, duration - 0.001));
+          await seekVideo(video, time);
+        }
+        const canvas = createCanvas(width, height);
+        const context = canvas.getContext('2d');
+        context.imageSmoothingEnabled = true;
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(video, 0, 0, width, height);
+        frames.push({ canvas, delay });
+
+        if (onProgress) {
+          const percent = Math.round(((index + 1) / frameCount) * 100);
+          onProgress(`Extracting frame ${index + 1} of ${frameCount}…`, percent);
+        }
+        if (index % 4 === 3) await new Promise((resolve) => window.setTimeout(resolve, 0));
+      }
+
+      return finalizeAsset({ name, type: 'mp4', width, height, frames });
+    } finally {
+      try {
+        video.pause();
+      } catch (error) {
+        // Ignore cleanup errors.
+      }
+      video.removeAttribute('src');
+      try {
+        video.load();
+      } catch (error) {
+        // Ignore cleanup errors.
+      }
+      video.remove();
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function loadAsset(file, onProgress) {
+    if (!file) throw new Error('No file was provided.');
     const bytes = new Uint8Array(await file.arrayBuffer());
     const type = sniffImageType(bytes);
-    if (!type) throw new Error('Unsupported file. Please choose a GIF or PNG image.');
-    const name = file.name && file.name.trim() ? file.name.trim() : type === 'gif' ? 'image.gif' : 'image.png';
+    if (!type) throw new Error('Unsupported file. Please choose a GIF, PNG, or MP4.');
+    const fallbackName = type === 'gif' ? 'image.gif' : type === 'mp4' ? 'video.mp4' : 'image.png';
+    const name = file.name && file.name.trim() ? file.name.trim() : fallbackName;
     if (type === 'gif') return decodeGifAsset(bytes, name);
+    if (type === 'mp4') return decodeMp4Asset(bytes, name, onProgress);
     return decodePngAsset(bytes, name);
   }
 
@@ -379,47 +549,83 @@
     return output;
   }
 
+  function resolveFontWeight(value) {
+    const weight = Number(value);
+    return FONT_WEIGHTS.includes(weight) ? weight : DEFAULT_FONT_WEIGHT;
+  }
+
+  function textLayoutForSize(ctx, text, width, height, fontSize, fontWeight) {
+    ctx.font = `${fontWeight} ${fontSize}px ${FONT_FAMILY}`;
+    const pad = Math.min(
+      Math.max(2, Math.round(fontSize * 0.25)),
+      Math.floor(width / 2),
+      Math.floor(height / 2)
+    );
+    const innerWidth = Math.max(1, width - pad * 2);
+    const lines = wrapText(ctx, text, innerWidth);
+    const lineHeight = fontSize * LINE_HEIGHT;
+    let maxLineWidth = 0;
+    for (const line of lines) {
+      maxLineWidth = Math.max(maxLineWidth, ctx.measureText(line).width);
+    }
+    return {
+      fontSize,
+      lines,
+      lineHeight,
+      fits: maxLineWidth <= innerWidth + 0.5 && lines.length * lineHeight <= height + 0.01
+    };
+  }
+
+  function fitTextToBox(ctx, text, width, height, fontWeight) {
+    const maxFontSize = Math.max(MIN_FONT_SIZE, Math.floor(height / LINE_HEIGHT));
+    let low = MIN_FONT_SIZE;
+    let high = maxFontSize;
+    let best = null;
+
+    while (low <= high) {
+      const middle = Math.floor((low + high) / 2);
+      const layout = textLayoutForSize(ctx, text, width, height, middle, fontWeight);
+      if (layout.fits) {
+        best = layout;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+
+    return best || textLayoutForSize(ctx, text, width, height, MIN_FONT_SIZE, fontWeight);
+  }
+
   function drawTextBox(ctx, overlay) {
     const { x, y, width, height } = overlay;
+    const rotation = ((overlay.rotation || 0) * Math.PI) / 180;
 
     ctx.save();
+    ctx.translate(x + width / 2, y + height / 2);
+    if (rotation) ctx.rotate(rotation);
+    ctx.translate(-width / 2, -height / 2);
+
     ctx.beginPath();
-    ctx.rect(x, y, width, height);
+    ctx.rect(0, 0, width, height);
     ctx.clip();
 
     ctx.fillStyle = overlay.bgColor;
-    ctx.fillRect(x, y, width, height);
+    ctx.fillRect(0, 0, width, height);
 
     const text = overlay.text ?? '';
     if (text.length > 0) {
-      let fontSize = clamp(overlay.fontSize, MIN_FONT_SIZE, MAX_FONT_SIZE);
-      let lines = [];
-      let lineHeight = fontSize * 1.22;
-
-      // Shrink the text only when the chosen size cannot fit inside the box.
-      while (true) {
-        ctx.font = `${FONT_WEIGHT} ${fontSize}px ${FONT_FAMILY}`;
-        const pad = Math.min(
-          Math.max(4, Math.round(fontSize * 0.4)),
-          Math.floor(width / 2),
-          Math.floor(height / 2)
-        );
-        const innerWidth = Math.max(1, width - pad * 2);
-        lines = wrapText(ctx, text, innerWidth);
-        lineHeight = fontSize * 1.22;
-        if (lines.length * lineHeight <= height || fontSize <= MIN_FONT_SIZE) break;
-        fontSize -= 1;
-      }
-
+      const fontWeight = resolveFontWeight(overlay.fontWeight);
+      const layout = fitTextToBox(ctx, text, width, height, fontWeight);
+      ctx.font = `${fontWeight} ${layout.fontSize}px ${FONT_FAMILY}`;
       ctx.fillStyle = overlay.textColor;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
-      const centerX = x + width / 2;
-      const firstLineY = y + height / 2 - ((lines.length - 1) * lineHeight) / 2;
+      const centerX = width / 2;
+      const firstLineY = height / 2 - ((layout.lines.length - 1) * layout.lineHeight) / 2;
 
-      for (let index = 0; index < lines.length; index += 1) {
-        ctx.fillText(lines[index], centerX, firstLineY + index * lineHeight);
+      for (let index = 0; index < layout.lines.length; index += 1) {
+        ctx.fillText(layout.lines[index], centerX, firstLineY + index * layout.lineHeight);
       }
     }
 
@@ -430,17 +636,27 @@
     const base = state.base;
     if (!base) return;
 
+    ctx.fillStyle = state.background;
+    ctx.fillRect(0, 0, canvasWidth(), canvasHeight());
+
     const baseFrame = pickFrame(base, time);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(baseFrame.canvas, 0, 0, base.width, base.height);
+    ctx.drawImage(baseFrame.canvas, state.padding.left, state.padding.top, base.width, base.height);
 
     for (const overlay of state.overlays) {
       if (overlay.type === 'text') {
         drawTextBox(ctx, overlay);
       } else {
         const frame = pickFrame(overlay.asset, time);
-        ctx.drawImage(frame.canvas, overlay.x, overlay.y, overlay.width, overlay.height);
+        const rotation = ((overlay.rotation || 0) * Math.PI) / 180;
+        ctx.save();
+        ctx.translate(overlay.x + overlay.width / 2, overlay.y + overlay.height / 2);
+        if (rotation) ctx.rotate(rotation);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(frame.canvas, -overlay.width / 2, -overlay.height / 2, overlay.width, overlay.height);
+        ctx.restore();
       }
     }
   }
@@ -454,7 +670,7 @@
   function renderPreview() {
     if (!state.base) return;
     const time = activeTime();
-    previewCtx.clearRect(0, 0, state.base.width, state.base.height);
+    previewCtx.clearRect(0, 0, canvasWidth(), canvasHeight());
     drawScene(previewCtx, time);
     updateFrameReadout(time);
   }
@@ -575,7 +791,7 @@
     }
     const base = state.base;
     const animation = base.isAnimated ? `${base.frames.length} frames · ${formatDuration(base.totalDuration)}` : 'Still image';
-    dom.stageMeta.textContent = `${base.width} × ${base.height} · ${animation}`;
+    dom.stageMeta.textContent = `${canvasWidth()} × ${canvasHeight()} · ${animation}`;
   }
 
   // ---------- Stage sizing and selection ----------
@@ -597,9 +813,11 @@
     const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
     const availableWidth = Math.max(20, viewport.clientWidth - padX);
     const availableHeight = Math.max(20, viewport.clientHeight - padY);
-    const scale = Math.min(availableWidth / state.base.width, availableHeight / state.base.height);
-    dom.canvasShell.style.width = `${Math.max(1, state.base.width * scale)}px`;
-    dom.canvasShell.style.height = `${Math.max(1, state.base.height * scale)}px`;
+    const width = canvasWidth();
+    const height = canvasHeight();
+    const scale = Math.min(availableWidth / width, availableHeight / height);
+    dom.canvasShell.style.width = `${Math.max(1, width * scale)}px`;
+    dom.canvasShell.style.height = `${Math.max(1, height * scale)}px`;
     // Zoomed-in small GIFs look best with crisp pixels instead of browser blur.
     dom.stageCanvas.style.imageRendering = scale > 1.5 ? 'pixelated' : 'auto';
     updateSelectionBox();
@@ -612,60 +830,103 @@
       return;
     }
     const rect = dom.canvasShell.getBoundingClientRect();
-    const scaleX = rect.width / state.base.width;
-    const scaleY = rect.height / state.base.height;
+    const scaleX = rect.width / canvasWidth();
+    const scaleY = rect.height / canvasHeight();
     dom.selection.hidden = false;
     dom.selection.style.left = `${overlay.x * scaleX}px`;
     dom.selection.style.top = `${overlay.y * scaleY}px`;
     dom.selection.style.width = `${overlay.width * scaleX}px`;
     dom.selection.style.height = `${overlay.height * scaleY}px`;
+    dom.selection.style.transform = overlay.rotation ? `rotate(${overlay.rotation}deg)` : '';
   }
 
   function clientToStage(clientX, clientY) {
     const rect = dom.canvasShell.getBoundingClientRect();
-    const scaleX = state.base ? rect.width / state.base.width : 1;
-    const scaleY = state.base ? rect.height / state.base.height : 1;
+    const scaleX = state.base ? rect.width / canvasWidth() : 1;
+    const scaleY = state.base ? rect.height / canvasHeight() : 1;
     return {
       x: scaleX ? (clientX - rect.left) / scaleX : 0,
       y: scaleY ? (clientY - rect.top) / scaleY : 0
     };
   }
 
+  function pointInOverlay(point, overlay) {
+    const angle = -((overlay.rotation || 0) * Math.PI) / 180;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const dx = point.x - (overlay.x + overlay.width / 2);
+    const dy = point.y - (overlay.y + overlay.height / 2);
+    const localX = dx * cos - dy * sin + overlay.width / 2;
+    const localY = dx * sin + dy * cos + overlay.height / 2;
+    return localX >= 0 && localX <= overlay.width && localY >= 0 && localY <= overlay.height;
+  }
+
   function hitTest(point) {
     for (let index = state.overlays.length - 1; index >= 0; index -= 1) {
-      const overlay = state.overlays[index];
-      if (
-        point.x >= overlay.x &&
-        point.x <= overlay.x + overlay.width &&
-        point.y >= overlay.y &&
-        point.y <= overlay.y + overlay.height
-      ) {
-        return overlay;
-      }
+      if (pointInOverlay(point, state.overlays[index])) return state.overlays[index];
     }
     return null;
   }
 
-  function resizeOverlay(overlay, original, direction, dx, dy, base) {
-    const minWidth = Math.min(overlay.type === 'text' ? MIN_TEXT_WIDTH : MIN_IMAGE_SIZE, base.width);
-    const minHeight = Math.min(overlay.type === 'text' ? MIN_TEXT_HEIGHT : MIN_IMAGE_SIZE, base.height);
+  function resizeOverlay(overlay, original, direction, dx, dy, bounds) {
+    const minWidth = Math.min(overlay.type === 'text' ? MIN_TEXT_WIDTH : MIN_IMAGE_SIZE, bounds.width);
+    const minHeight = Math.min(overlay.type === 'text' ? MIN_TEXT_HEIGHT : MIN_IMAGE_SIZE, bounds.height);
+    const rotation = normalizeRotation(original.rotation || 0);
 
-    let left = original.x;
-    let top = original.y;
-    let right = original.x + original.width;
-    let bottom = original.y + original.height;
+    if (rotation === 0) {
+      let left = original.x;
+      let top = original.y;
+      let right = original.x + original.width;
+      let bottom = original.y + original.height;
 
-    if (direction.includes('e')) right = clamp(original.x + original.width + dx, left + minWidth, base.width);
-    if (direction.includes('s')) bottom = clamp(original.y + original.height + dy, top + minHeight, base.height);
-    if (direction.includes('w')) left = clamp(original.x + dx, 0, right - minWidth);
-    if (direction.includes('n')) top = clamp(original.y + dy, 0, bottom - minHeight);
+      if (direction.includes('e')) right = clamp(original.x + original.width + dx, left + minWidth, bounds.width);
+      if (direction.includes('s')) bottom = clamp(original.y + original.height + dy, top + minHeight, bounds.height);
+      if (direction.includes('w')) left = clamp(original.x + dx, 0, right - minWidth);
+      if (direction.includes('n')) top = clamp(original.y + dy, 0, bottom - minHeight);
 
-    const width = clamp(Math.round(right - left), minWidth, base.width);
-    const height = clamp(Math.round(bottom - top), minHeight, base.height);
-    overlay.width = width;
-    overlay.height = height;
-    overlay.x = clamp(Math.round(left), 0, base.width - width);
-    overlay.y = clamp(Math.round(top), 0, base.height - height);
+      const width = clamp(Math.round(right - left), minWidth, bounds.width);
+      const height = clamp(Math.round(bottom - top), minHeight, bounds.height);
+      overlay.width = width;
+      overlay.height = height;
+      overlay.x = clamp(Math.round(left), 0, bounds.width - width);
+      overlay.y = clamp(Math.round(top), 0, bounds.height - height);
+      return;
+    }
+
+    const angle = (rotation * Math.PI) / 180;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const localDx = dx * cos + dy * sin;
+    const localDy = -dx * sin + dy * cos;
+
+    let left = -original.width / 2;
+    let right = original.width / 2;
+    let top = -original.height / 2;
+    let bottom = original.height / 2;
+
+    if (direction.includes('e')) right += localDx;
+    if (direction.includes('w')) left += localDx;
+    if (direction.includes('s')) bottom += localDy;
+    if (direction.includes('n')) top += localDy;
+
+    const width = clamp(right - left, minWidth, bounds.width);
+    const height = clamp(bottom - top, minHeight, bounds.height);
+    if (direction.includes('e')) right = left + width;
+    else if (direction.includes('w')) left = right - width;
+    if (direction.includes('s')) bottom = top + height;
+    else if (direction.includes('n')) top = bottom - height;
+
+    const offsetX = (left + right) / 2;
+    const offsetY = (top + bottom) / 2;
+    const oldCenterX = original.x + original.width / 2;
+    const oldCenterY = original.y + original.height / 2;
+    const newCenterX = oldCenterX + offsetX * cos - offsetY * sin;
+    const newCenterY = oldCenterY + offsetX * sin + offsetY * cos;
+
+    overlay.width = Math.round(width);
+    overlay.height = Math.round(height);
+    overlay.x = Math.round(newCenterX - overlay.width / 2);
+    overlay.y = Math.round(newCenterY - overlay.height / 2);
   }
 
   function onDragMove(event) {
@@ -673,18 +934,68 @@
     if (!drag) return;
     event.preventDefault();
 
+    if (drag.mode === 'extend') {
+      const base = state.base;
+      if (!base) return;
+      const dx = (event.clientX - drag.startClient.x) / drag.startScale;
+      const dy = (event.clientY - drag.startClient.y) / drag.startScale;
+      const old = drag.originalPadding;
+      const next = { ...old };
+
+      if (drag.side === 'e') {
+        next.right = clamp(Math.round(old.right + dx), 0, Math.max(0, MAX_CANVAS_SIDE - base.width - old.left));
+      } else if (drag.side === 'w') {
+        next.left = clamp(Math.round(old.left - dx), 0, Math.max(0, MAX_CANVAS_SIDE - base.width - old.right));
+      } else if (drag.side === 's') {
+        next.bottom = clamp(Math.round(old.bottom + dy), 0, Math.max(0, MAX_CANVAS_SIDE - base.height - old.top));
+      } else if (drag.side === 'n') {
+        next.top = clamp(Math.round(old.top - dy), 0, Math.max(0, MAX_CANVAS_SIDE - base.height - old.bottom));
+      }
+
+      const shiftX = next.left - old.left;
+      const shiftY = next.top - old.top;
+      state.padding = next;
+      const width = canvasWidth();
+      const height = canvasHeight();
+      for (const item of drag.originalOverlays) {
+        const maxX = Math.max(0, width - item.overlay.width);
+        const maxY = Math.max(0, height - item.overlay.height);
+        item.overlay.x = clamp(item.x + shiftX, 0, maxX);
+        item.overlay.y = clamp(item.y + shiftY, 0, maxY);
+      }
+      syncCanvasSize();
+      layoutStage();
+      updateSelectionMeta();
+      updateStageMeta();
+      renderPreview();
+      return;
+    }
+
     const point = clientToStage(event.clientX, event.clientY);
-    const dx = point.x - drag.start.x;
-    const dy = point.y - drag.start.y;
     const overlay = drag.overlay;
     const base = state.base;
     if (!overlay || !base) return;
 
+    if (drag.mode === 'rotate') {
+      const pointerAngle =
+        (Math.atan2(point.y - drag.center.y, point.x - drag.center.x) * 180) / Math.PI;
+      let rotation = normalizeRotation(drag.originalRotation + pointerAngle - drag.startAngle);
+      if (event.shiftKey) rotation = normalizeRotation(Math.round(rotation / 15) * 15);
+      overlay.rotation = rotation;
+      updateSelectionBox();
+      renderPreview();
+      return;
+    }
+
+    const dx = point.x - drag.start.x;
+    const dy = point.y - drag.start.y;
+    const bounds = { width: canvasWidth(), height: canvasHeight() };
+
     if (drag.mode === 'move') {
-      overlay.x = clamp(Math.round(drag.original.x + dx), 0, Math.max(0, base.width - overlay.width));
-      overlay.y = clamp(Math.round(drag.original.y + dy), 0, Math.max(0, base.height - overlay.height));
+      overlay.x = clamp(Math.round(drag.original.x + dx), 0, Math.max(0, bounds.width - overlay.width));
+      overlay.y = clamp(Math.round(drag.original.y + dy), 0, Math.max(0, bounds.height - overlay.height));
     } else {
-      resizeOverlay(overlay, drag.original, drag.direction, dx, dy, base);
+      resizeOverlay(overlay, drag.original, drag.direction, dx, dy, bounds);
     }
 
     updateSelectionBox();
@@ -709,7 +1020,13 @@
       direction,
       overlay,
       start: point,
-      original: { x: overlay.x, y: overlay.y, width: overlay.width, height: overlay.height }
+      original: {
+        x: overlay.x,
+        y: overlay.y,
+        width: overlay.width,
+        height: overlay.height,
+        rotation: overlay.rotation || 0
+      }
     };
     document.body.style.cursor = mode === 'move' ? 'grabbing' : 'default';
     if (mode === 'move') dom.stageCanvas.style.cursor = 'grabbing';
@@ -721,6 +1038,7 @@
   function onCanvasPointerDown(event) {
     if (!state.base || isBusy()) return;
     if (event.button !== undefined && event.button !== 0) return;
+    blurTypingTarget();
 
     const point = clientToStage(event.clientX, event.clientY);
     const hit = hitTest(point);
@@ -739,10 +1057,72 @@
     if (event.button !== undefined && event.button !== 0) return;
     const overlay = getSelectedOverlay();
     if (!overlay) return;
+    blurTypingTarget();
 
     event.preventDefault();
     event.stopPropagation();
     beginDrag(event, 'resize', overlay, event.currentTarget.dataset.dir);
+  }
+
+  function onRotatePointerDown(event) {
+    if (!state.base || isBusy()) return;
+    if (event.button !== undefined && event.button !== 0) return;
+    const overlay = getSelectedOverlay();
+    if (!overlay) return;
+    blurTypingTarget();
+
+    event.preventDefault();
+    event.stopPropagation();
+    const point = clientToStage(event.clientX, event.clientY);
+    const center = {
+      x: overlay.x + overlay.width / 2,
+      y: overlay.y + overlay.height / 2
+    };
+    state.drag = {
+      mode: 'rotate',
+      overlay,
+      center,
+      startAngle: (Math.atan2(point.y - center.y, point.x - center.x) * 180) / Math.PI,
+      originalRotation: normalizeRotation(overlay.rotation ?? 0)
+    };
+    document.body.style.cursor = 'grabbing';
+    window.addEventListener('pointermove', onDragMove);
+    window.addEventListener('pointerup', onDragEnd);
+    window.addEventListener('pointercancel', onDragEnd);
+  }
+
+  function onExtendPointerDown(event) {
+    if (!state.base || isBusy()) return;
+    if (event.button !== undefined && event.button !== 0) return;
+    blurTypingTarget();
+
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = dom.canvasShell.getBoundingClientRect();
+    const scale = rect.width / canvasWidth() || 1;
+    const side = event.currentTarget.dataset.side;
+    state.drag = {
+      mode: 'extend',
+      side,
+      startClient: { x: event.clientX, y: event.clientY },
+      startScale: scale,
+      originalPadding: { ...state.padding },
+      originalOverlays: state.overlays.map((overlay) => ({ overlay, x: overlay.x, y: overlay.y }))
+    };
+    document.body.style.cursor = side === 'n' || side === 's' ? 'ns-resize' : 'ew-resize';
+    window.addEventListener('pointermove', onDragMove);
+    window.addEventListener('pointerup', onDragEnd);
+    window.addEventListener('pointercancel', onDragEnd);
+  }
+
+  function onRotateDoubleClick(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    const overlay = getSelectedOverlay();
+    if (!overlay) return;
+    overlay.rotation = 0;
+    updateSelectionBox();
+    renderPreview();
   }
 
   function onCanvasPointerMove(event) {
@@ -763,9 +1143,15 @@
 
   // ---------- Sidebar UI ----------
 
+  function assetTypeLabel(asset) {
+    if (asset.type === 'gif') return 'GIF';
+    if (asset.type === 'mp4') return 'MP4';
+    return 'PNG';
+  }
+
   function assetOverlaySubtitle(asset) {
     if (asset.isAnimated) return `${asset.frames.length} frames`;
-    return asset.type === 'gif' ? 'GIF' : 'PNG';
+    return assetTypeLabel(asset);
   }
 
   function makeLayerThumb(asset) {
@@ -872,6 +1258,17 @@
     dom.layerCount.textContent = String(state.overlays.length + 1);
   }
 
+  function normalizeRotation(value) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric)) return 0;
+    let rotation = numeric;
+    if (rotation < -180 || rotation > 180) {
+      rotation = ((rotation % 360) + 360) % 360;
+      if (rotation > 180) rotation -= 360;
+    }
+    return Math.round(rotation);
+  }
+
   function updateSelectionMeta() {
     const overlay = getSelectedOverlay();
     if (!overlay) return;
@@ -889,10 +1286,9 @@
 
     if (overlay.type === 'text') {
       dom.propText.value = overlay.text;
+      dom.propFontWeight.value = String(resolveFontWeight(overlay.fontWeight));
       dom.propTextColor.value = overlay.textColor;
       dom.propBgColor.value = overlay.bgColor;
-      dom.fontSizeRange.value = String(clamp(overlay.fontSize, MIN_FONT_SIZE, MAX_FONT_SIZE));
-      dom.fontSizeNumber.value = String(overlay.fontSize);
       updateSelectionMeta();
       return;
     }
@@ -905,7 +1301,7 @@
     dom.imageThumb.append(thumb);
     dom.imageName.textContent = overlay.name;
     dom.imageName.title = overlay.name;
-    dom.imageMeta.textContent = `${asset.type === 'gif' ? 'GIF' : 'PNG'} · ${asset.width} × ${asset.height}${asset.isAnimated ? ` · ${asset.frames.length} frames` : ''}`;
+    dom.imageMeta.textContent = `${assetTypeLabel(asset)} · ${asset.width} × ${asset.height}${asset.isAnimated ? ` · ${asset.frames.length} frames` : ''}`;
     updateSelectionMeta();
   }
 
@@ -934,24 +1330,26 @@
   // ---------- Overlay creation and removal ----------
 
   function createImageOverlay(asset) {
-    const base = state.base;
-    const maxWidth = base.width * 0.45;
-    const maxHeight = base.height * 0.45;
+    const stageWidth = canvasWidth();
+    const stageHeight = canvasHeight();
+    const maxWidth = stageWidth * 0.45;
+    const maxHeight = stageHeight * 0.45;
     let scale = Math.min(maxWidth / asset.width, maxHeight / asset.height, 2);
     if (!Number.isFinite(scale) || scale <= 0) scale = 1;
 
-    const width = clamp(Math.round(asset.width * scale), 1, base.width);
-    const height = clamp(Math.round(asset.height * scale), 1, base.height);
+    const width = clamp(Math.round(asset.width * scale), 1, stageWidth);
+    const height = clamp(Math.round(asset.height * scale), 1, stageHeight);
     const imageCount = state.overlays.filter((overlay) => overlay.type === 'image').length;
     const offset = (imageCount % 5) * 16;
 
     return {
       id: state.nextOverlayId++,
       type: 'image',
-      x: clamp(Math.round((base.width - width) / 2 + offset), 0, base.width - width),
-      y: clamp(Math.round((base.height - height) / 2 + offset), 0, base.height - height),
+      x: clamp(Math.round((stageWidth - width) / 2 + offset), 0, stageWidth - width),
+      y: clamp(Math.round((stageHeight - height) / 2 + offset), 0, stageHeight - height),
       width,
       height,
+      rotation: 0,
       name: asset.name,
       asset
     };
@@ -959,24 +1357,25 @@
 
   function addTextBox() {
     if (!state.base || isBusy()) return;
-    const base = state.base;
-    const fontSize = clamp(Math.round(base.width * 0.045), 14, 64);
-    const width = Math.min(base.width, Math.max(Math.min(140, base.width), Math.round(base.width * 0.4)));
-    const height = Math.min(base.height, Math.max(Math.round(fontSize * 2.5), Math.min(70, base.height)));
+    const stageWidth = canvasWidth();
+    const stageHeight = canvasHeight();
+    const width = Math.min(stageWidth, Math.max(Math.min(140, stageWidth), Math.round(stageWidth * 0.4)));
+    const height = Math.min(stageHeight, Math.max(Math.min(70, stageHeight), Math.round(width * 0.3)));
     const textCount = state.overlays.filter((overlay) => overlay.type === 'text').length;
     const offset = (textCount % 5) * 20;
 
     const overlay = {
       id: state.nextOverlayId++,
       type: 'text',
-      x: clamp(Math.round((base.width - width) / 2 + offset), 0, base.width - width),
-      y: clamp(Math.round((base.height - height) / 2 + offset), 0, base.height - height),
+      x: clamp(Math.round((stageWidth - width) / 2 + offset), 0, stageWidth - width),
+      y: clamp(Math.round((stageHeight - height) / 2 + offset), 0, stageHeight - height),
       width,
       height,
+      rotation: 0,
       text: 'Add text',
       bgColor: '#ffffff',
-      textColor: '#111827',
-      fontSize
+      textColor: '#000000',
+      fontWeight: DEFAULT_FONT_WEIGHT
     };
 
     state.overlays.push(overlay);
@@ -1018,13 +1417,15 @@
     state.base = asset;
     state.overlays = [];
     state.selectedId = null;
+    state.padding = { top: 0, right: 0, bottom: 0, left: 0 };
+    state.background = DEFAULT_BACKGROUND;
     state.timeline = [];
     state.timelineDuration = 0;
     state.elapsed = 0;
     state.isPlaying = false;
+    if (dom.canvasBgColor) dom.canvasBgColor.value = DEFAULT_BACKGROUND;
 
-    dom.stageCanvas.width = asset.width;
-    dom.stageCanvas.height = asset.height;
+    syncCanvasSize();
     dom.emptyState.hidden = true;
     dom.editor.hidden = false;
     dom.topbarActions.hidden = false;
@@ -1045,6 +1446,9 @@
     state.base = null;
     state.overlays = [];
     state.selectedId = null;
+    state.padding = { top: 0, right: 0, bottom: 0, left: 0 };
+    state.background = DEFAULT_BACKGROUND;
+    if (dom.canvasBgColor) dom.canvasBgColor.value = DEFAULT_BACKGROUND;
     state.nextOverlayId = 1;
     state.timeline = [];
     state.timelineDuration = 0;
@@ -1090,10 +1494,10 @@
     if (!confirmReplaceBase()) return false;
 
     state.loading = true;
-    setBusy(true, 'Opening image', 'Reading your GIF or PNG…');
+    setBusy(true, 'Opening file', 'Reading your file…');
     try {
       await nextFrame();
-      const asset = await loadAsset(file);
+      const asset = await loadAsset(file, setBusyProgress);
       applyNewBase(asset);
       return true;
     } catch (error) {
@@ -1112,7 +1516,7 @@
     if (list.length === 0) return;
 
     state.loading = true;
-    setBusy(true, list.length > 1 ? `Adding ${list.length} overlays` : 'Adding overlay', 'Reading your GIF or PNG…');
+    setBusy(true, list.length > 1 ? `Adding ${list.length} overlays` : 'Adding overlay', 'Reading your file…');
     let added = 0;
     let lastAddedId = null;
     let lastError = null;
@@ -1121,14 +1525,14 @@
       await nextFrame();
       for (const file of list) {
         try {
-          const asset = await loadAsset(file);
+          const asset = await loadAsset(file, setBusyProgress);
           const overlay = createImageOverlay(asset);
           state.overlays.push(overlay);
           lastAddedId = overlay.id;
           added += 1;
         } catch (error) {
           console.error(error);
-          lastError = error && error.message ? error.message : 'Could not read that image.';
+          lastError = error && error.message ? error.message : 'Could not read that file.';
         }
       }
 
@@ -1161,8 +1565,10 @@
 
   function makeClipboardFile(blob, index) {
     const mime = (blob.type || '').split(';')[0].toLowerCase();
-    const extension = mime === 'image/gif' ? 'gif' : mime === 'image/png' ? 'png' : 'img';
-    const label = index === 0 ? 'Pasted image' : `Pasted image ${index + 1}`;
+    const isVideo = mime === 'video/mp4';
+    const extension = mime === 'image/gif' ? 'gif' : mime === 'image/png' ? 'png' : isVideo ? 'mp4' : 'img';
+    const name = isVideo ? 'Pasted clip' : 'Pasted image';
+    const label = index === 0 ? name : `${name} ${index + 1}`;
     return new File([blob], `${label}.${extension}`, { type: blob.type || 'application/octet-stream' });
   }
 
@@ -1228,10 +1634,85 @@
     } catch (error) {
       // Use the fallback name below.
     }
-    return 'image';
+    return 'media';
   }
 
-  async function fetchImageFileFromUrl(urlString) {
+  function extractGiphyId(segment) {
+    let decoded;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch (error) {
+      decoded = segment;
+    }
+    const clean = decoded.replace(/\.(?:gif|mp4|webp|png)$/i, '');
+    const tokens = clean.split('-').filter(Boolean);
+    for (let index = tokens.length - 1; index >= 0; index -= 1) {
+      if (/^[A-Za-z0-9]{6,32}$/.test(tokens[index])) return tokens[index];
+    }
+    return null;
+  }
+
+  function resolveGiphyMediaUrl(urlString) {
+    let url;
+    try {
+      url = new URL(urlString);
+    } catch (error) {
+      return null;
+    }
+    const host = url.hostname.toLowerCase();
+    if (host !== 'giphy.com' && host !== 'www.giphy.com') return null;
+    const segments = url.pathname.split('/').filter(Boolean);
+    if (segments.length < 2) return null;
+    const kind = segments[0].toLowerCase();
+    if (!['gifs', 'stickers', 'embed', 'clips'].includes(kind)) return null;
+    const id = extractGiphyId(segments[1]);
+    if (!id) return null;
+    return `https://media.giphy.com/media/${id}/giphy.gif`;
+  }
+
+  function extractMediaUrlFromHtml(html, pageUrl) {
+    let doc;
+    try {
+      doc = new DOMParser().parseFromString(html, 'text/html');
+    } catch (error) {
+      return null;
+    }
+
+    const candidates = [];
+    const metaSelectors = [
+      'meta[property="og:image"]',
+      'meta[property="og:image:secure_url"]',
+      'meta[name="twitter:image"]',
+      'meta[property="og:video:secure_url"]',
+      'meta[property="og:video"]',
+      'meta[name="twitter:player:stream"]',
+      'link[rel="image_src"]'
+    ];
+    for (const selector of metaSelectors) {
+      for (const element of doc.querySelectorAll(selector)) {
+        const value = element.getAttribute('content') || element.getAttribute('href');
+        if (value) candidates.push(value);
+      }
+    }
+    for (const element of doc.querySelectorAll('img[src], video[src], source[src]')) {
+      const value = element.getAttribute('src');
+      if (value) candidates.push(value);
+    }
+
+    for (const candidate of candidates) {
+      let url;
+      try {
+        url = new URL(candidate, pageUrl);
+      } catch (error) {
+        continue;
+      }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') continue;
+      if (/\.(?:gif|png|mp4)$/i.test(url.pathname)) return url.href;
+    }
+    return null;
+  }
+
+  async function fetchBlobFromUrl(urlString) {
     let response;
     try {
       response = await fetch(urlString, { credentials: 'omit', referrerPolicy: 'no-referrer' });
@@ -1246,17 +1727,52 @@
 
     const blob = await response.blob();
     if (!blob || blob.size === 0) {
-      throw new Error('That link did not return an image.');
+      throw new Error('That link did not return a file.');
     }
 
-    return new File([blob], filenameFromUrl(urlString), { type: blob.type || 'application/octet-stream' });
+    return {
+      blob,
+      finalUrl: response.url || urlString,
+      contentType: (blob.type || response.headers.get('content-type') || '').toLowerCase()
+    };
+  }
+
+  function isHtmlContentType(contentType) {
+    return contentType.includes('text/html') || contentType.includes('application/xhtml+xml');
+  }
+
+  async function fetchImageFileFromUrl(urlString) {
+    const giphyMedia = resolveGiphyMediaUrl(urlString);
+    let result;
+    if (giphyMedia) {
+      try {
+        result = await fetchBlobFromUrl(giphyMedia);
+      } catch (error) {
+        result = await fetchBlobFromUrl(urlString);
+      }
+    } else {
+      result = await fetchBlobFromUrl(urlString);
+    }
+
+    if (isHtmlContentType(result.contentType)) {
+      const html = await result.blob.text();
+      const mediaUrl = extractMediaUrlFromHtml(html, result.finalUrl || urlString);
+      if (!mediaUrl) throw new Error('That link is a page, but no GIF, PNG, or MP4 was found on it.');
+      result = await fetchBlobFromUrl(mediaUrl);
+      if (isHtmlContentType(result.contentType)) {
+        throw new Error('That link did not lead to a GIF, PNG, or MP4.');
+      }
+    }
+
+    const fileUrl = result.finalUrl || giphyMedia || urlString;
+    return new File([result.blob], filenameFromUrl(fileUrl), { type: result.blob.type || 'application/octet-stream' });
   }
 
   async function handlePastedLink(url) {
     if (isBusy()) return;
 
     state.loading = true;
-    setBusy(true, 'Loading link', 'Fetching image…');
+    setBusy(true, 'Loading link', 'Fetching file…');
     let file = null;
     try {
       await nextFrame();
@@ -1278,7 +1794,7 @@
     const items = clipboardData && clipboardData.items ? Array.from(clipboardData.items) : [];
     const blobs = [];
     for (const item of items) {
-      if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
+      if (item.kind === 'file' && item.type && (item.type.startsWith('image/') || item.type === 'video/mp4')) {
         const blob = item.getAsFile();
         if (blob) blobs.push(blob);
       }
@@ -1309,18 +1825,22 @@
   }
 
   function collectKeyColors() {
-    const colors = [[255, 255, 255], [0, 0, 0]];
-    const seen = new Set(colors.map((color) => color.join(',')));
+    const colors = [];
+    const seen = new Set();
+    const addColor = (color) => {
+      if (!color) return;
+      const key = color.join(',');
+      if (seen.has(key)) return;
+      seen.add(key);
+      colors.push(color);
+    };
+    addColor([255, 255, 255]);
+    addColor([0, 0, 0]);
+    addColor(hexToRgb(state.background));
     for (const overlay of state.overlays) {
       if (overlay.type !== 'text') continue;
-      for (const hex of [overlay.bgColor, overlay.textColor]) {
-        const color = hexToRgb(hex);
-        if (!color) continue;
-        const key = color.join(',');
-        if (seen.has(key)) continue;
-        seen.add(key);
-        colors.push(color);
-      }
+      addColor(hexToRgb(overlay.bgColor));
+      addColor(hexToRgb(overlay.textColor));
     }
     return colors;
   }
@@ -1400,43 +1920,82 @@
     return { palette, index, transparent: true, transparentIndex };
   }
 
-  function buildExportFilename(name) {
-    const stem = String(name || '')
-      .replace(/\.[^.]+$/, '')
-      .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '')
-      .trim();
-    return `${stem || 'quickgif'}-edited.gif`;
+  function canvasToBlob(canvas, type) {
+    return new Promise((resolve, reject) => {
+      canvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error(`Could not create ${type} image data.`));
+      }, type);
+    });
   }
 
-  function downloadBlob(blob, filename) {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    link.style.display = 'none';
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  function bytesToBase64(bytes) {
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(offset, offset + chunkSize));
+    }
+    return btoa(binary);
   }
 
-  async function exportGif() {
+  async function writeGifToClipboard(gifBytes, gifBlob, getPngBlob) {
+    if (!navigator.clipboard || typeof navigator.clipboard.write !== 'function' || typeof ClipboardItem !== 'function') {
+      throw new Error('This browser cannot copy images to the clipboard.');
+    }
+
+    const supports = (type) =>
+      typeof ClipboardItem.supports === 'function' ? ClipboardItem.supports(type) : type === 'image/png';
+
+    if (supports('image/gif')) {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/gif': gifBlob })]);
+        return 'gif';
+      } catch (error) {
+        console.warn('Clipboard rejected image/gif', error);
+        if (!supports('image/png')) throw error;
+      }
+    }
+
+    if (!supports('image/png')) {
+      throw new Error('This browser cannot copy images to the clipboard.');
+    }
+
+    const pngBlob = await getPngBlob();
+    if (pngBlob && supports('text/html') && gifBytes.length <= 8 * 1024 * 1024) {
+      try {
+        const html = `<img src="data:image/gif;base64,${bytesToBase64(gifBytes)}" alt="">`;
+        const htmlBlob = new Blob([html], { type: 'text/html' });
+        await navigator.clipboard.write([
+          new ClipboardItem({ 'image/png': pngBlob, 'text/html': htmlBlob })
+        ]);
+        return 'png';
+      } catch (error) {
+        console.warn('Clipboard rejected PNG + HTML, trying PNG only', error);
+      }
+    }
+
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+    return 'png';
+  }
+
+  async function copyGif() {
     if (!state.base || isBusy()) return;
 
-    state.exporting = true;
-    dom.exportBtn.disabled = true;
+    state.copying = true;
+    dom.copyBtn.disabled = true;
     const wasPlaying = state.isPlaying;
     pausePlayback();
 
     const timeline = state.timeline.map((entry) => ({ start: entry.start, duration: entry.duration }));
     const frameCount = timeline.length;
-    const { width, height } = state.base;
+    const width = canvasWidth();
+    const height = canvasHeight();
     const exportCanvas = createCanvas(width, height);
     const exportCtx = exportCanvas.getContext('2d', { willReadFrequently: true });
     const encoder = GIFEncoder();
     const keyColors = collectKeyColors();
 
-    setBusy(true, 'Exporting GIF', frameCount > 1 ? `Rendering frame 1 of ${frameCount}…` : 'Rendering your image…');
+    setBusy(true, 'Preparing GIF', frameCount > 1 ? `Rendering frame 1 of ${frameCount}…` : 'Rendering your image…');
     await nextFrame();
 
     try {
@@ -1464,16 +2023,29 @@
       }
 
       encoder.finish();
-      const blob = new Blob([encoder.bytes()], { type: 'image/gif' });
-      const filename = buildExportFilename(state.base.name);
-      downloadBlob(blob, filename);
-      showToast(`Exported ${filename}`, 'success');
+      const gifBytes = encoder.bytes();
+      const gifBlob = new Blob([gifBytes], { type: 'image/gif' });
+      const getPngBlob = async () => {
+        const first = timeline[0];
+        exportCtx.clearRect(0, 0, width, height);
+        drawScene(exportCtx, first && first.duration > 0 ? first.start : 0);
+        return canvasToBlob(exportCanvas, 'image/png');
+      };
+
+      setBusyProgress('Copying to clipboard…', 100);
+      await nextFrame();
+      const copied = await writeGifToClipboard(gifBytes, gifBlob, getPngBlob);
+      if (copied === 'gif') {
+        showToast('GIF copied to clipboard', 'success');
+      } else {
+        showToast('Copied as PNG — animated GIF clipboard is not supported in this browser.', 'info');
+      }
     } catch (error) {
-      console.error('GIF export failed', error);
-      showToast('Could not export this GIF. Try a smaller image or fewer frames.', 'error');
+      console.error('Copy GIF failed', error);
+      showToast(error && error.message ? error.message : 'Could not copy this GIF to the clipboard.', 'error');
     } finally {
-      state.exporting = false;
-      dom.exportBtn.disabled = false;
+      state.copying = false;
+      dom.copyBtn.disabled = false;
       setBusy(false);
       if (wasPlaying && state.timelineDuration > 0) startPlayback();
     }
@@ -1485,7 +2057,7 @@
   dom.openBtn.addEventListener('click', () => dom.baseFileInput.click());
   dom.addTextBtn.addEventListener('click', addTextBox);
   dom.addOverlayBtn.addEventListener('click', () => dom.overlayFileInput.click());
-  dom.exportBtn.addEventListener('click', exportGif);
+  dom.copyBtn.addEventListener('click', copyGif);
   dom.closeBtn.addEventListener('click', closeProject);
   dom.playToggle.addEventListener('click', togglePlayback);
 
@@ -1530,12 +2102,26 @@
     handle.addEventListener('pointerdown', onHandlePointerDown);
   }
 
+  dom.rotateHandle.addEventListener('pointerdown', onRotatePointerDown);
+  dom.rotateHandle.addEventListener('dblclick', onRotateDoubleClick);
+
+  for (const dot of dom.extendDots) {
+    dot.addEventListener('pointerdown', onExtendPointerDown);
+  }
+
   dom.propText.addEventListener('input', () => {
     const overlay = getSelectedOverlay();
     if (!overlay || overlay.type !== 'text') return;
     overlay.text = dom.propText.value;
     renderPreview();
     renderLayerList();
+  });
+
+  dom.propFontWeight.addEventListener('change', () => {
+    const overlay = getSelectedOverlay();
+    if (!overlay || overlay.type !== 'text') return;
+    overlay.fontWeight = resolveFontWeight(dom.propFontWeight.value);
+    renderPreview();
   });
 
   dom.propTextColor.addEventListener('input', () => {
@@ -1552,34 +2138,73 @@
     renderPreview();
   });
 
-  function applyTextSize(value) {
-    const overlay = getSelectedOverlay();
-    if (!overlay || overlay.type !== 'text' || !Number.isFinite(value)) return;
-    overlay.fontSize = clamp(Math.round(value), MIN_FONT_SIZE, MAX_FONT_SIZE);
+  dom.canvasBgColor.addEventListener('input', () => {
+    const color = normalizeHexColor(dom.canvasBgColor.value);
+    if (!color) return;
+    state.background = color;
     renderPreview();
+  });
+
+  function normalizeHexColor(value) {
+    const match = /^#([0-9a-f]{6})$/i.exec(String(value || '').trim());
+    return match ? `#${match[1].toLowerCase()}` : null;
   }
 
-  dom.fontSizeRange.addEventListener('input', () => {
+  async function pickColorFromScreen(property) {
     const overlay = getSelectedOverlay();
-    if (!overlay || overlay.type !== 'text') return;
-    applyTextSize(Number(dom.fontSizeRange.value));
-    dom.fontSizeNumber.value = String(overlay.fontSize);
-  });
+    if (!overlay || overlay.type !== 'text' || isBusy()) return;
 
-  dom.fontSizeNumber.addEventListener('input', () => {
-    const overlay = getSelectedOverlay();
-    if (!overlay || overlay.type !== 'text') return;
-    if (dom.fontSizeNumber.value === '') return;
-    const value = Number(dom.fontSizeNumber.value);
-    if (!Number.isFinite(value)) return;
-    applyTextSize(value);
-    dom.fontSizeRange.value = String(overlay.fontSize);
-  });
+    if (typeof window.EyeDropper !== 'function') {
+      showToast('Screen color picking is not supported in this browser.', 'error');
+      return;
+    }
 
-  dom.fontSizeNumber.addEventListener('blur', () => {
-    const overlay = getSelectedOverlay();
-    if (overlay && overlay.type === 'text') dom.fontSizeNumber.value = String(overlay.fontSize);
-  });
+    const overlayId = overlay.id;
+    try {
+      const result = await new window.EyeDropper().open();
+      const color = normalizeHexColor(result && result.sRGBHex);
+      if (!color) throw new Error('No color was returned.');
+      const current = getOverlayById(overlayId);
+      if (!current || current.type !== 'text') return;
+      current[property] = color;
+      if (state.selectedId !== null && String(state.selectedId) === String(overlayId)) {
+        if (property === 'textColor') dom.propTextColor.value = color;
+        else dom.propBgColor.value = color;
+      }
+      renderPreview();
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+      console.warn('Screen color picker failed', error);
+      showToast('Could not pick a color from the screen.', 'error');
+    }
+  }
+
+  async function pickCanvasBackgroundFromScreen() {
+    if (!state.base || isBusy()) return;
+
+    if (typeof window.EyeDropper !== 'function') {
+      showToast('Screen color picking is not supported in this browser.', 'error');
+      return;
+    }
+
+    try {
+      const result = await new window.EyeDropper().open();
+      const color = normalizeHexColor(result && result.sRGBHex);
+      if (!color) throw new Error('No color was returned.');
+      if (!state.base) return;
+      state.background = color;
+      dom.canvasBgColor.value = color;
+      renderPreview();
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+      console.warn('Screen color picker failed', error);
+      showToast('Could not pick a color from the screen.', 'error');
+    }
+  }
+
+  dom.pickTextColorBtn.addEventListener('click', () => pickColorFromScreen('textColor'));
+  dom.pickBgColorBtn.addEventListener('click', () => pickColorFromScreen('bgColor'));
+  dom.pickCanvasBgBtn.addEventListener('click', pickCanvasBackgroundFromScreen);
 
   dom.removeTextBtn.addEventListener('click', deleteSelectedOverlay);
   dom.removeImageBtn.addEventListener('click', deleteSelectedOverlay);
@@ -1615,8 +2240,8 @@
       else return;
 
       event.preventDefault();
-      selected.x = clamp(selected.x + dx, 0, Math.max(0, state.base.width - selected.width));
-      selected.y = clamp(selected.y + dy, 0, Math.max(0, state.base.height - selected.height));
+      selected.x = clamp(selected.x + dx, 0, Math.max(0, canvasWidth() - selected.width));
+      selected.y = clamp(selected.y + dy, 0, Math.max(0, canvasHeight() - selected.height));
       updateSelectionBox();
       updateSelectionMeta();
       renderPreview();

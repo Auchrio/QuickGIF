@@ -15,15 +15,15 @@
     <div class="topbar-actions" id="topbarActions" hidden>
       <button type="button" class="btn" id="openBtn">Open</button>
       <button type="button" class="btn" id="addTextBtn">Add text</button>
-      <button type="button" class="btn" id="addOverlayBtn">Add GIF/PNG</button>
-      <button type="button" class="btn btn-primary" id="exportBtn">Export GIF</button>
+      <button type="button" class="btn" id="addOverlayBtn">Add GIF/PNG/MP4</button>
+      <button type="button" class="btn btn-primary" id="copyBtn">Copy GIF</button>
       <button type="button" class="btn" id="closeBtn" title="Close project" aria-label="Close project">Close</button>
     </div>
   </header>
 
   <main class="empty-state" id="emptyState" tabindex="-1">
     <div class="empty-box">
-      <p>Drop a GIF or PNG here</p>
+      <p>Drop a GIF, PNG, or MP4 here</p>
       <div class="empty-actions">
         <button type="button" class="btn btn-primary" id="emptyOpenBtn">Open file</button>
       </div>
@@ -44,7 +44,14 @@
             <span class="handle handle-s" data-dir="s" aria-hidden="true"></span>
             <span class="handle handle-sw" data-dir="sw" aria-hidden="true"></span>
             <span class="handle handle-w" data-dir="w" aria-hidden="true"></span>
+            <button type="button" class="rotate-handle" id="rotateHandle" title="Drag to rotate · Shift snaps to 15° · Double-click to reset" aria-label="Rotate overlay">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
+            </button>
           </div>
+          <button type="button" class="extend-dot extend-n" data-side="n" title="Drag to extend canvas up" aria-label="Extend canvas from top"></button>
+          <button type="button" class="extend-dot extend-e" data-side="e" title="Drag to extend canvas right" aria-label="Extend canvas from right"></button>
+          <button type="button" class="extend-dot extend-s" data-side="s" title="Drag to extend canvas down" aria-label="Extend canvas from bottom"></button>
+          <button type="button" class="extend-dot extend-w" data-side="w" title="Drag to extend canvas left" aria-label="Extend canvas from left"></button>
         </div>
       </div>
       <div class="playback-bar">
@@ -67,6 +74,21 @@
       </section>
 
       <section class="panel">
+        <div class="panel-head">
+          <h2>Canvas</h2>
+        </div>
+        <div class="field">
+          <span>Background</span>
+          <div class="color-control">
+            <input type="color" id="canvasBgColor" value="#ffffff" aria-label="Canvas background color">
+            <button type="button" class="pick-btn" id="pickCanvasBgBtn" title="Pick color from screen" aria-label="Pick canvas background color from screen">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 22 1-1h3l9-9M3 21v-3l9-9M15 6l3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
         <div class="inspector-empty" id="inspectorEmpty">No selection</div>
 
         <div class="inspector-body" id="textInspector" hidden>
@@ -77,22 +99,35 @@
             <span>Text</span>
             <textarea id="propText" rows="3" spellcheck="true"></textarea>
           </label>
+          <label class="field">
+            <span>Weight</span>
+            <select id="propFontWeight">
+              <option value="400">Normal</option>
+              <option value="500">Medium</option>
+              <option value="600">Semibold</option>
+              <option value="700">Bold</option>
+              <option value="800" selected>Extra bold</option>
+              <option value="900">Black</option>
+            </select>
+          </label>
           <div class="field-row">
-            <label class="field">
+            <div class="field">
               <span>Text color</span>
-              <input type="color" id="propTextColor" value="#111827">
-            </label>
-            <label class="field">
+              <div class="color-control">
+                <input type="color" id="propTextColor" value="#000000" aria-label="Text color">
+                <button type="button" class="pick-btn" id="pickTextColorBtn" title="Pick color from screen" aria-label="Pick text color from screen">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 22 1-1h3l9-9M3 21v-3l9-9M15 6l3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="field">
               <span>Background</span>
-              <input type="color" id="propBgColor" value="#ffffff">
-            </label>
-          </div>
-          <div class="field">
-            <span>Size</span>
-            <div class="size-row">
-              <input type="range" id="fontSizeRange" min="8" max="300" step="1" value="28" aria-label="Text size">
-              <input type="number" id="fontSizeNumber" min="8" max="300" step="1" value="28" aria-label="Text size in pixels">
-              <span class="unit">px</span>
+              <div class="color-control">
+                <input type="color" id="propBgColor" value="#ffffff" aria-label="Background color">
+                <button type="button" class="pick-btn" id="pickBgColorBtn" title="Pick color from screen" aria-label="Pick background color from screen">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 22 1-1h3l9-9M3 21v-3l9-9M15 6l3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+                </button>
+              </div>
             </div>
           </div>
           <p class="selection-meta" id="textSelectionMeta"></p>
@@ -117,8 +152,8 @@
     </aside>
   </main>
 
-  <input type="file" id="baseFileInput" accept="image/gif,image/png,.gif,.png" hidden>
-  <input type="file" id="overlayFileInput" accept="image/gif,image/png,.gif,.png" hidden>
+  <input type="file" id="baseFileInput" accept="image/gif,image/png,video/mp4,.gif,.png,.mp4" hidden>
+  <input type="file" id="overlayFileInput" accept="image/gif,image/png,video/mp4,.gif,.png,.mp4" hidden>
 
   <div class="drop-overlay" id="dropOverlay" hidden>
     <div class="drop-overlay-card" id="dropTitle">Drop to open</div>

@@ -4,11 +4,14 @@ Static browser-based GIF editor built with plain HTML, CSS, and JavaScript. No b
 
 ## Features
 
-- Open, drop, or paste a GIF/PNG as the base image. Pasting an image URL (for example a Discord GIF link) also works.
-- Add text boxes with a white background. Text boxes can be moved, resized, and edited (text, text color, background color, font size).
-- Add GIF or PNG overlays on top of the base by file, file drop, clipboard image, or image URL. Animated GIF overlays play, loop, and keep their transparency. Overlays can be moved and resized.
+- Open, drop, or paste a GIF, PNG, or MP4 clip as the base media. Pasting a media URL (for example a Discord GIF link, MP4 link, or Giphy page link) also works.
+- Add text boxes with a white background. Text boxes can be moved, resized, rotated, and edited (text, font weight, text color, background color). Text defaults to black and automatically uses the largest font size that fits the box.
+- Text and background color controls each include a screen color picker button (EyeDropper API) where supported by the browser.
+- Add GIF, PNG, or MP4 overlays on top of the base by file, file drop, clipboard media, or media URL. Animated GIFs and MP4 clips play, loop, and keep their transparency. Overlays can be moved, resized, and rotated.
+- Extend the canvas with background-colored whitespace by dragging the dot on any edge. The canvas background color defaults to white and is configurable, including a screen color picker.
+- MP4 clips are decoded in the browser, treated as looping GIFs, and have their audio ignored.
 - Play/pause the animated preview.
-- Export the composition as an animated GIF.
+- Copy the composition to the clipboard as an animated GIF.
 
 ## Run
 
@@ -20,34 +23,39 @@ python -m http.server 8000
 
 Then open <http://localhost:8000>.
 
-On the start page, press `Ctrl+V` / `Cmd+V` to paste a GIF/PNG or an image link as the base image.
+On the start page, press `Ctrl+V` / `Cmd+V` to paste a GIF, PNG, MP4, or media link as the base.
 
 ## Controls
 
 | Action | How |
 | --- | --- |
-| Open base image | **Open** / **Open file**, drop a file on the page, or `Ctrl+V` on the start page |
+| Open base media | **Open** / **Open file**, drop a file on the page, or `Ctrl+V` on the start page |
 | Close project | **Close** in the header (returns to the start page) |
 | Add text box | **Add text** |
 | Edit text | Sidebar text field, or double-click the text box |
 | Move overlay | Drag it, or use arrow keys (1px; `Shift` = 10px) |
 | Resize overlay | Drag any of the eight handles |
-| Add overlay | **Add GIF/PNG**, drop files on the editor, or paste an image/link while a base is open |
-| Paste image or image URL | `Ctrl+V` / `Cmd+V`: opens as the base on the start page, or adds as an overlay in an open project |
+| Rotate overlay | Drag the round rotate handle above the selection box (`Shift` snaps to 15°; double-click the handle to reset to 0°) |
+| Extend or shrink canvas | Drag the dot on any edge outward to add whitespace or inward to shrink it |
+| Canvas background | **Canvas → Background** in the sidebar (default white), with a screen color picker button |
+| Copy edited GIF | **Copy GIF** in the header; paste it into another app with `Ctrl+V` / `Cmd+V` |
+| Add overlay | **Add GIF/PNG/MP4**, drop files on the editor, or paste media/link while a base is open |
+| Paste media or media URL | `Ctrl+V` / `Cmd+V`: opens as the base on the start page, or adds as an overlay in an open project |
 | Remove overlay | **Remove**, the layer trash button, or `Delete` / `Backspace` |
 | Deselect | Click empty canvas, click the base layer, or press `Esc` |
 | Play / pause | Button in the bottom bar |
 
 Keyboard shortcuts are ignored while typing in an input or textarea.
 
-## Export behavior
+## GIF output behavior
 
-- Output keeps the base image dimensions.
+- Output uses the full canvas dimensions, including any whitespace added around the base.
 - Base GIF frame delays are rounded to 10 ms; sub-20 ms delays are normalized to 100 ms to match browser playback.
 - Animated overlays loop to fill the base timeline.
-- If the base is still and an overlay is animated, the longest animated overlay supplies the export timeline.
-- Output transparency is 1-bit (GIF limit).
-- Each frame is quantized to at most 256 colors; exact text box and text colors are preserved.
+- If the base is still and an overlay is animated, the longest animated overlay supplies the output timeline.
+- The canvas background color fills the output, so the copied result is opaque. Overlays keep their transparency over the background.
+- Each frame is quantized to at most 256 colors; exact canvas background, text box, and text colors are preserved.
+- **Copy GIF** writes `image/gif` to the clipboard when the browser supports it. Otherwise it copies a PNG first frame plus an HTML GIF fallback (for rich-text targets) and shows a notice; pasting into apps that only read clipboard bitmaps will yield a static image in that case.
 
 ## Deploy to GitHub Pages
 
@@ -63,7 +71,7 @@ All paths are relative and `.nojekyll` is included, so no build or workflow is n
 ```text
 index.html                  Page markup
 styles.css                  Dark UI styles
-app.js                      Editor logic, GIF decoding/encoding, canvas compositing
+app.js                      Editor logic, GIF/PNG/MP4 decoding, GIF encoding, canvas compositing
 vendor/gif-libs.min.js      Bundled GIF decoder/encoder libraries (global `GifLib`)
 favicon.svg                 Site icon
 THIRD_PARTY_NOTICES.md      Licenses for vendored libraries
@@ -72,8 +80,12 @@ THIRD_PARTY_NOTICES.md      Licenses for vendored libraries
 
 ## Limits
 
-- Inputs: GIF (`GIF87a`/`GIF89a`) and PNG (first frame only for APNG).
-- Pasted links must be reachable from the browser and allow cross-origin (CORS) fetching. Discord media links work.
+- Inputs: GIF (`GIF87a`/`GIF89a`), PNG (first frame only for APNG), and MP4 videos supported by the browser's video decoder.
+- Canvas width and height are each capped at 4096 px when extending.
+- MP4 clips are sampled at up to 15 fps, capped at 180 frames, and scaled to at most 480 px on the longest side. Longer clips still loop over their full duration at a lower effective frame rate. Audio is ignored.
+- Pasted links must be reachable from the browser and allow cross-origin (CORS) fetching. Discord media links and Giphy page links work (Giphy pages are resolved to their direct GIF media).
+- Screen color picking uses the EyeDropper API, which requires a supporting browser (Chromium-based) and a secure context (HTTPS or localhost).
+- Animated `image/gif` clipboard writing is not supported by all browsers; see **GIF output behavior** above for the fallback.
 - Large GIFs are limited by browser canvas memory and processing time.
 - Editor state is not saved across reloads.
 
