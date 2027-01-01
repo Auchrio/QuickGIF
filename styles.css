@@ -229,6 +229,25 @@ svg {
   cursor: crosshair;
 }
 
+.canvas-shell.is-cropping .extend-dot {
+  background: var(--accent);
+}
+
+.crop-backdrop {
+  position: absolute;
+  z-index: 0;
+  pointer-events: none;
+  background-color: #ffffff;
+}
+
+.crop-frame {
+  position: absolute;
+  z-index: 3;
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 0 9999px rgba(128, 132, 142, 0.62);
+  pointer-events: none;
+}
+
 .canvas-shell.is-picking .selection,
 .canvas-shell.is-picking .selection *,
 .canvas-shell.is-picking .extend-dot {
@@ -236,6 +255,8 @@ svg {
 }
 
 #stageCanvas {
+  position: relative;
+  z-index: 1;
   display: block;
   width: 100%;
   height: 100%;
@@ -701,6 +722,29 @@ svg {
   color: var(--muted);
   font-size: 11.5px;
   font-weight: 500;
+}
+
+.canvas-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.crop-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.crop-details .btn {
+  width: 100%;
+}
+
+.crop-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
 }
 
 .field-row {

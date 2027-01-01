@@ -8,7 +8,7 @@ Static browser-based GIF editor built with plain HTML, CSS, and JavaScript. No b
 - Add text boxes with a white background. Text boxes can be moved, resized, rotated, and edited (text, font family, font weight, text color, background color). Text defaults to black and automatically uses the largest font size that fits the box.
 - Text color, text box background, and canvas background controls include an in-app color picker. Click the picker button, then click anywhere on the canvas to sample a color from the current scene.
 - Add GIF, PNG, WebP, or MP4 overlays on top of the base by file, file drop, clipboard media, or media URL. Animated GIFs, animated WebP files, and MP4 clips play, loop, and keep their transparency. Overlays can be moved, resized, and rotated.
-- Extend the canvas with background-colored whitespace by dragging the dot on any edge. The canvas background color defaults to white and is configurable, including a screen color picker.
+- Crop the rendered GIF, base GIF included, with a movable viewport that is always available on the stage: drag the dot on any edge inward to crop or outward to add background-colored space, and drag empty canvas space to move the crop around. The cropped-out area stays visible on screen but is greyed out outside the crop border, the part of the viewport that reaches past the canvas shows the canvas background color, and **Render** outputs the bordered area. The canvas background color defaults to white and is configurable, including a screen color picker.
 - MP4 clips are decoded in the browser, treated as looping GIFs, and have their audio ignored.
 - Play/pause the animated preview.
 - Render the complete composition as an animated GIF and display it on screen so it can be copied or saved directly.
@@ -38,7 +38,9 @@ On the start page, press `Ctrl+V` / `Cmd+V` to paste a GIF, PNG, MP4, or media l
 | Move overlay | Drag it, or use arrow keys (1px; `Shift` = 10px) |
 | Resize overlay | Drag any of the eight handles |
 | Rotate overlay | Drag the round rotate handle above the selection box (`Shift` snaps to 15°; double-click the handle to reset to 0°) |
-| Extend or shrink canvas | Drag the dot on any edge outward to add whitespace or inward to shrink it |
+| Crop or extend the output | Drag the dot on any edge inward to crop or outward to add background space. The area outside the crop border is greyed out and the render only includes the bordered area |
+| Move the crop | Drag empty canvas space while a crop is active (overlays keep their own move/resize handles) |
+| Reset crop | **Canvas → Reset crop** snaps the crop back to the full canvas |
 | Canvas background | **Canvas → Background** in the sidebar (default white) |
 | Pick color from scene | Click the eyedropper button beside a color, then click the canvas (`Esc` cancels) |
 | Render GIF | **Render** in the header; right-click or long-press the rendered GIF for **Copy GIF** / **Save GIF**, or drag it out |
@@ -52,7 +54,7 @@ Keyboard shortcuts are ignored while typing in an input or textarea.
 
 ## GIF output behavior
 
-- Output uses the full canvas dimensions, including any whitespace added around the base.
+- **Render** outputs the crop viewport, which is the full canvas until you drag an edge mover. The crop can be smaller than the GIF or reach past the canvas, where it is filled with the background color.
 - Base GIF frame delays are rounded to 10 ms; sub-20 ms delays are normalized to 100 ms to match browser playback.
 - Animated overlays loop to fill the base timeline.
 - If the base is still and an overlay is animated, the longest animated overlay supplies the output timeline.
@@ -87,7 +89,7 @@ THIRD_PARTY_NOTICES.md      Licenses for vendored libraries
 
 - Inputs: GIF (`GIF87a`/`GIF89a`), PNG (first frame only for APNG), WebP (static or animated), and MP4 videos supported by the browser's video decoder.
 - Animated WebP frames are extracted with the WebCodecs `ImageDecoder` API; animated WebP needs a Chromium-based browser that provides it. Static WebP works wherever the browser can display WebP.
-- Canvas width and height are each capped at 4096 px when extending.
+- The crop viewport is capped at 4096 px per side (minimum 16 px) and can reach a small margin past each canvas edge.
 - MP4 clips are sampled at up to 15 fps, capped at 180 frames, and scaled to at most 480 px on the longest side. Longer clips still loop over their full duration at a lower effective frame rate. Audio is ignored.
 - Pasted links must be reachable from the browser and allow cross-origin (CORS) fetching. Discord media links, Giphy page links, and Tenor page links work (Giphy and Tenor pages are resolved to their direct CORS-enabled GIF media without fetching the HTML page). Discord CDN `.gif` links are requested with `format=gif` so Discord returns the GIF instead of its WebP variant.
 - When a link blocks direct cross-origin requests, the app automatically retries the link through public CORS proxies. This sends the pasted URL to those third-party proxy services. You can replace the proxy list in `CORS_PROXY_BUILDERS` in `app.js` with your own proxy if you prefer.

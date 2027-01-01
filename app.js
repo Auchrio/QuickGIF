@@ -35,6 +35,14 @@
   const MP4_MAX_SIDE = 480;
   const DEFAULT_BACKGROUND = '#ffffff';
   const MAX_CANVAS_SIDE = 4096;
+  const MIN_VIEWPORT_SIZE = 16;
+  const STAGE_MARGIN = 64;
+  const DOT_LABELS = {
+    n: { title: 'Drag to crop or extend the output from the top', aria: 'Crop or extend the output from the top' },
+    e: { title: 'Drag to crop or extend the output from the right', aria: 'Crop or extend the output from the right' },
+    s: { title: 'Drag to crop or extend the output from the bottom', aria: 'Crop or extend the output from the bottom' },
+    w: { title: 'Drag to crop or extend the output from the left', aria: 'Crop or extend the output from the left' }
+  };
   const MAX_CLIPBOARD_HTML_BYTES = 8 * 1024 * 1024;
   const PROXY_TIMEOUT_MS = 25000;
   const CORS_PROXY_BUILDERS = [
@@ -61,6 +69,8 @@
     canvasViewport: document.getElementById('canvasViewport'),
     canvasShell: document.getElementById('canvasShell'),
     stageCanvas: document.getElementById('stageCanvas'),
+    cropBackdrop: document.getElementById('cropBackdrop'),
+    cropFrame: document.getElementById('cropFrame'),
     selection: document.getElementById('selection'),
     handles: Array.from(document.querySelectorAll('.handle')),
     extendDots: Array.from(document.querySelectorAll('.extend-dot')),
@@ -72,6 +82,9 @@
     projectName: document.getElementById('projectName'),
     canvasBgColor: document.getElementById('canvasBgColor'),
     pickCanvasBgBtn: document.getElementById('pickCanvasBgBtn'),
+    cropDetails: document.getElementById('cropDetails'),
+    cropResetBtn: document.getElementById('cropResetBtn'),
+    cropMeta: document.getElementById('cropMeta'),
     inspectorEmpty: document.getElementById('inspectorEmpty'),
     textInspector: document.getElementById('textInspector'),
     imageInspector: document.getElementById('imageInspector'),
@@ -114,7 +127,8 @@
     overlays: [],
     selectedId: null,
     picker: null,
-    padding: { top: 0, right: 0, bottom: 0, left: 0 },
+    viewport: null,
+    cropMargin: { x: 0, y: 0 },
     background: DEFAULT_BACKGROUND,
     nextOverlayId: 1,
     timeline: [],
@@ -147,11 +161,24 @@
   }
 
   function canvasWidth() {
-    return state.base ? state.base.width + state.padding.left + state.padding.right : 0;
+    return state.base ? state.base.width : 0;
   }
 
   function canvasHeight() {
-    return state.base ? state.base.height + state.padding.top + state.padding.bottom : 0;
+    return state.base ? state.base.height : 0;
+  }
+
+  // The region that gets exported: the crop viewport when cropping, otherwise the full canvas.
+  function getOutputView() {
+    if (state.viewport) {
+      return {
+        x: state.viewport.x,
+        y: state.viewport.y,
+        width: state.viewport.width,
+        height: state.viewport.height
+      };
+    }
+    return { x: 0, y: 0, width: canvasWidth(), height: canvasHeight() };
   }
 
   function syncCanvasSize() {
@@ -746,17 +773,20 @@
     ctx.restore();
   }
 
-  function drawScene(ctx, time) {
+  function drawScene(ctx, time, view = { x: 0, y: 0, width: canvasWidth(), height: canvasHeight() }) {
     const base = state.base;
     if (!base) return;
 
+    ctx.save();
+    ctx.translate(-view.x, -view.y);
+    // The background fills the whole view, including any area the viewport reaches past the canvas.
     ctx.fillStyle = state.background;
-    ctx.fillRect(0, 0, canvasWidth(), canvasHeight());
+    ctx.fillRect(view.x, view.y, view.width, view.height);
 
     const baseFrame = pickFrame(base, time);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(baseFrame.canvas, state.padding.left, state.padding.top, base.width, base.height);
+    ctx.drawImage(baseFrame.canvas, 0, 0, base.width, base.height);
 
     for (const overlay of state.overlays) {
       if (overlay.type === 'text') {
@@ -773,6 +803,7 @@
         ctx.restore();
       }
     }
+    ctx.restore();
   }
 
   function activeTime() {
@@ -904,8 +935,114 @@
       return;
     }
     const base = state.base;
+    const view = getOutputView();
     const animation = base.isAnimated ? `${base.frames.length} frames · ${formatDuration(base.totalDuration)}` : 'Still image';
-    dom.stageMeta.textContent = `${canvasWidth()} × ${canvasHeight()} · ${animation}`;
+    const crop = state.viewport ? ' · Cropped' : '';
+    dom.stageMeta.textContent = `${view.width} × ${view.height} · ${animation}${crop}`;
+  }
+
+  // ---------- Crop viewport ----------
+
+  function updateCropUI() {
+    const cropping = Boolean(state.viewport);
+    dom.cropDetails.hidden = !cropping;
+    dom.canvasShell.classList.toggle('is-cropping', cropping);
+
+    for (const dot of dom.extendDots) {
+      const labels = DOT_LABELS[dot.dataset.side];
+      if (!labels) continue;
+      dot.title = labels.title;
+      dot.setAttribute('aria-label', labels.aria);
+    }
+
+    updateCropMeta();
+    updateCropFrame();
+    if (!state.picker && !state.drag) dom.stageCanvas.style.cursor = defaultStageCursor();
+  }
+
+  function updateCropMeta() {
+    dom.cropMeta.textContent = state.viewport
+      ? `Crop ${state.viewport.width} × ${state.viewport.height} px at ${state.viewport.x}, ${state.viewport.y}`
+      : '';
+  }
+
+  // Draws the crop frame over the stage: everything outside it stays visible but greyed out,
+  // and the part of the viewport that reaches past the canvas shows the background color.
+  function updateCropFrame() {
+    const cropping = Boolean(state.viewport) && Boolean(state.base);
+    if (!cropping) {
+      dom.cropFrame.hidden = true;
+      dom.cropBackdrop.hidden = true;
+      for (const dot of dom.extendDots) {
+        dot.style.left = '';
+        dot.style.top = '';
+        dot.style.right = '';
+        dot.style.bottom = '';
+      }
+      return;
+    }
+
+    const scaleX = parseFloat(dom.canvasShell.style.width) / canvasWidth() || 1;
+    const scaleY = parseFloat(dom.canvasShell.style.height) / canvasHeight() || 1;
+    const left = state.viewport.x * scaleX;
+    const top = state.viewport.y * scaleY;
+    const width = Math.max(1, state.viewport.width * scaleX);
+    const height = Math.max(1, state.viewport.height * scaleY);
+
+    dom.cropFrame.hidden = false;
+    dom.cropBackdrop.hidden = false;
+    dom.cropFrame.style.left = `${left}px`;
+    dom.cropFrame.style.top = `${top}px`;
+    dom.cropFrame.style.width = `${width}px`;
+    dom.cropFrame.style.height = `${height}px`;
+    dom.cropBackdrop.style.left = `${left}px`;
+    dom.cropBackdrop.style.top = `${top}px`;
+    dom.cropBackdrop.style.width = `${width}px`;
+    dom.cropBackdrop.style.height = `${height}px`;
+    dom.cropBackdrop.style.backgroundColor = state.background;
+
+    // The edge movers follow the crop frame so the same dots resize the viewport while cropping.
+    const moverPositions = {
+      n: { left: left + width / 2, top: top - 18 },
+      s: { left: left + width / 2, top: top + height + 6 },
+      e: { left: left + width + 6, top: top + height / 2 },
+      w: { left: left - 18, top: top + height / 2 }
+    };
+    for (const dot of dom.extendDots) {
+      const position = moverPositions[dot.dataset.side];
+      if (!position) continue;
+      dot.style.left = `${position.left}px`;
+      dot.style.top = `${position.top}px`;
+      dot.style.right = 'auto';
+      dot.style.bottom = 'auto';
+    }
+  }
+
+  function setViewport(viewport) {
+    state.viewport = viewport;
+    if (state.drag) onDragEnd();
+    layoutStage();
+    updateCropUI();
+    updateStageMeta();
+    renderPreview();
+  }
+
+  function fullCanvasViewport() {
+    return { x: 0, y: 0, width: canvasWidth(), height: canvasHeight() };
+  }
+
+  function isFullCanvasViewport(viewport) {
+    return (
+      viewport.x === 0 &&
+      viewport.y === 0 &&
+      viewport.width === canvasWidth() &&
+      viewport.height === canvasHeight()
+    );
+  }
+
+  function resetViewport() {
+    if (!state.base || !state.viewport) return;
+    setViewport(null);
   }
 
   // ---------- Stage sizing and selection ----------
@@ -929,12 +1066,20 @@
     const availableHeight = Math.max(20, viewport.clientHeight - padY);
     const width = canvasWidth();
     const height = canvasHeight();
-    const scale = Math.min(availableWidth / width, availableHeight / height);
+    // Leave room around the canvas so the crop can reach past its edges.
+    const marginX = Math.min(STAGE_MARGIN, availableWidth * 0.12);
+    const marginY = Math.min(STAGE_MARGIN, availableHeight * 0.12);
+    const scale = Math.min(
+      Math.max(20, availableWidth - marginX * 2) / width,
+      Math.max(20, availableHeight - marginY * 2) / height
+    );
+    state.cropMargin = { x: scale > 0 ? marginX / scale : 0, y: scale > 0 ? marginY / scale : 0 };
     dom.canvasShell.style.width = `${Math.max(1, width * scale)}px`;
     dom.canvasShell.style.height = `${Math.max(1, height * scale)}px`;
     // Zoomed-in small GIFs look best with crisp pixels instead of browser blur.
     dom.stageCanvas.style.imageRendering = scale > 1.5 ? 'pixelated' : 'auto';
     updateSelectionBox();
+    updateCropFrame();
   }
 
   function updateSelectionBox() {
@@ -983,8 +1128,10 @@
   }
 
   function resizeOverlay(overlay, original, direction, dx, dy, bounds) {
-    const minWidth = Math.min(overlay.type === 'text' ? MIN_TEXT_WIDTH : MIN_IMAGE_SIZE, bounds.width);
-    const minHeight = Math.min(overlay.type === 'text' ? MIN_TEXT_HEIGHT : MIN_IMAGE_SIZE, bounds.height);
+    const boundsWidth = bounds.maxX - bounds.minX;
+    const boundsHeight = bounds.maxY - bounds.minY;
+    const minWidth = Math.min(overlay.type === 'text' ? MIN_TEXT_WIDTH : MIN_IMAGE_SIZE, boundsWidth);
+    const minHeight = Math.min(overlay.type === 'text' ? MIN_TEXT_HEIGHT : MIN_IMAGE_SIZE, boundsHeight);
     const rotation = normalizeRotation(original.rotation || 0);
 
     if (rotation === 0) {
@@ -993,17 +1140,17 @@
       let right = original.x + original.width;
       let bottom = original.y + original.height;
 
-      if (direction.includes('e')) right = clamp(original.x + original.width + dx, left + minWidth, bounds.width);
-      if (direction.includes('s')) bottom = clamp(original.y + original.height + dy, top + minHeight, bounds.height);
-      if (direction.includes('w')) left = clamp(original.x + dx, 0, right - minWidth);
-      if (direction.includes('n')) top = clamp(original.y + dy, 0, bottom - minHeight);
+      if (direction.includes('e')) right = clamp(original.x + original.width + dx, left + minWidth, bounds.maxX);
+      if (direction.includes('s')) bottom = clamp(original.y + original.height + dy, top + minHeight, bounds.maxY);
+      if (direction.includes('w')) left = clamp(original.x + dx, bounds.minX, right - minWidth);
+      if (direction.includes('n')) top = clamp(original.y + dy, bounds.minY, bottom - minHeight);
 
-      const width = clamp(Math.round(right - left), minWidth, bounds.width);
-      const height = clamp(Math.round(bottom - top), minHeight, bounds.height);
+      const width = clamp(Math.round(right - left), minWidth, boundsWidth);
+      const height = clamp(Math.round(bottom - top), minHeight, boundsHeight);
       overlay.width = width;
       overlay.height = height;
-      overlay.x = clamp(Math.round(left), 0, bounds.width - width);
-      overlay.y = clamp(Math.round(top), 0, bounds.height - height);
+      overlay.x = clamp(Math.round(left), bounds.minX, bounds.maxX - width);
+      overlay.y = clamp(Math.round(top), bounds.minY, bounds.maxY - height);
       return;
     }
 
@@ -1023,8 +1170,8 @@
     if (direction.includes('s')) bottom += localDy;
     if (direction.includes('n')) top += localDy;
 
-    const width = clamp(right - left, minWidth, bounds.width);
-    const height = clamp(bottom - top, minHeight, bounds.height);
+    const width = clamp(right - left, minWidth, boundsWidth);
+    const height = clamp(bottom - top, minHeight, boundsHeight);
     if (direction.includes('e')) right = left + width;
     else if (direction.includes('w')) left = right - width;
     if (direction.includes('s')) bottom = top + height;
@@ -1043,45 +1190,92 @@
     overlay.y = Math.round(newCenterY - overlay.height / 2);
   }
 
+  // The crop can reach into the margin around the canvas so it always stays reachable.
+  function cropBounds() {
+    const marginX = Math.floor(state.cropMargin.x);
+    const marginY = Math.floor(state.cropMargin.y);
+    return {
+      minX: -marginX,
+      minY: -marginY,
+      maxX: canvasWidth() + marginX,
+      maxY: canvasHeight() + marginY
+    };
+  }
+
+  // Overlays may sit anywhere on the canvas or in the background space the crop reaches into.
+  function overlayBounds() {
+    let minX = 0;
+    let minY = 0;
+    let maxX = canvasWidth();
+    let maxY = canvasHeight();
+    if (state.viewport) {
+      minX = Math.min(minX, state.viewport.x);
+      minY = Math.min(minY, state.viewport.y);
+      maxX = Math.max(maxX, state.viewport.x + state.viewport.width);
+      maxY = Math.max(maxY, state.viewport.y + state.viewport.height);
+    }
+    return { minX, minY, maxX, maxY };
+  }
+
+  function defaultStageCursor() {
+    return state.viewport ? 'move' : 'default';
+  }
+
+  function applyCrop(viewport) {
+    const next = isFullCanvasViewport(viewport) ? null : viewport;
+    const created = !state.viewport && Boolean(next);
+    state.viewport = next;
+    if (created) {
+      showToast('The rendered GIF uses the bordered area. Drag the canvas to move it, or drag the edge dots to resize it.', 'info');
+    }
+    updateCropUI();
+    updateStageMeta();
+    renderPreview();
+  }
+
   function onDragMove(event) {
     const drag = state.drag;
     if (!drag) return;
     event.preventDefault();
 
-    if (drag.mode === 'extend') {
-      const base = state.base;
-      if (!base) return;
+    if (drag.mode === 'crop-resize') {
       const dx = (event.clientX - drag.startClient.x) / drag.startScale;
       const dy = (event.clientY - drag.startClient.y) / drag.startScale;
-      const old = drag.originalPadding;
-      const next = { ...old };
+      const original = drag.originalViewport;
+      const bounds = cropBounds();
+      let left = original.x;
+      let top = original.y;
+      let right = original.x + original.width;
+      let bottom = original.y + original.height;
 
       if (drag.side === 'e') {
-        next.right = clamp(Math.round(old.right + dx), 0, Math.max(0, MAX_CANVAS_SIDE - base.width - old.left));
+        const min = left + MIN_VIEWPORT_SIZE;
+        right = clamp(Math.round(right + dx), min, Math.max(min, Math.min(bounds.maxX, left + MAX_CANVAS_SIDE)));
       } else if (drag.side === 'w') {
-        next.left = clamp(Math.round(old.left - dx), 0, Math.max(0, MAX_CANVAS_SIDE - base.width - old.right));
+        const max = right - MIN_VIEWPORT_SIZE;
+        left = clamp(Math.round(left + dx), Math.min(max, Math.max(bounds.minX, right - MAX_CANVAS_SIDE)), max);
       } else if (drag.side === 's') {
-        next.bottom = clamp(Math.round(old.bottom + dy), 0, Math.max(0, MAX_CANVAS_SIDE - base.height - old.top));
+        const min = top + MIN_VIEWPORT_SIZE;
+        bottom = clamp(Math.round(bottom + dy), min, Math.max(min, Math.min(bounds.maxY, top + MAX_CANVAS_SIDE)));
       } else if (drag.side === 'n') {
-        next.top = clamp(Math.round(old.top - dy), 0, Math.max(0, MAX_CANVAS_SIDE - base.height - old.bottom));
+        const max = bottom - MIN_VIEWPORT_SIZE;
+        top = clamp(Math.round(top + dy), Math.min(max, Math.max(bounds.minY, bottom - MAX_CANVAS_SIDE)), max);
       }
 
-      const shiftX = next.left - old.left;
-      const shiftY = next.top - old.top;
-      state.padding = next;
-      const width = canvasWidth();
-      const height = canvasHeight();
-      for (const item of drag.originalOverlays) {
-        const maxX = Math.max(0, width - item.overlay.width);
-        const maxY = Math.max(0, height - item.overlay.height);
-        item.overlay.x = clamp(item.x + shiftX, 0, maxX);
-        item.overlay.y = clamp(item.y + shiftY, 0, maxY);
-      }
-      syncCanvasSize();
-      layoutStage();
-      updateSelectionMeta();
-      updateStageMeta();
-      renderPreview();
+      applyCrop({ x: left, y: top, width: right - left, height: bottom - top });
+      return;
+    }
+
+    if (drag.mode === 'crop-move') {
+      const dx = (event.clientX - drag.startClient.x) / drag.startScale;
+      const dy = (event.clientY - drag.startClient.y) / drag.startScale;
+      const original = drag.originalViewport;
+      const bounds = cropBounds();
+      applyCrop({
+        ...original,
+        x: clamp(Math.round(original.x + dx), bounds.minX, Math.max(bounds.minX, bounds.maxX - original.width)),
+        y: clamp(Math.round(original.y + dy), bounds.minY, Math.max(bounds.minY, bounds.maxY - original.height))
+      });
       return;
     }
 
@@ -1103,11 +1297,11 @@
 
     const dx = point.x - drag.start.x;
     const dy = point.y - drag.start.y;
-    const bounds = { width: canvasWidth(), height: canvasHeight() };
+    const bounds = overlayBounds();
 
     if (drag.mode === 'move') {
-      overlay.x = clamp(Math.round(drag.original.x + dx), 0, Math.max(0, bounds.width - overlay.width));
-      overlay.y = clamp(Math.round(drag.original.y + dy), 0, Math.max(0, bounds.height - overlay.height));
+      overlay.x = clamp(Math.round(drag.original.x + dx), bounds.minX, Math.max(bounds.minX, bounds.maxX - overlay.width));
+      overlay.y = clamp(Math.round(drag.original.y + dy), bounds.minY, Math.max(bounds.minY, bounds.maxY - overlay.height));
     } else {
       resizeOverlay(overlay, drag.original, drag.direction, dx, dy, bounds);
     }
@@ -1121,10 +1315,28 @@
     if (!state.drag) return;
     state.drag = null;
     document.body.style.cursor = '';
-    dom.stageCanvas.style.cursor = 'default';
+    dom.stageCanvas.style.cursor = defaultStageCursor();
     window.removeEventListener('pointermove', onDragMove);
     window.removeEventListener('pointerup', onDragEnd);
     window.removeEventListener('pointercancel', onDragEnd);
+  }
+
+  function beginCropMove(event) {
+    if (!state.viewport) return;
+    const rect = dom.canvasShell.getBoundingClientRect();
+    const scale = rect.width / canvasWidth() || 1;
+    state.drag = {
+      mode: 'crop-move',
+      startClient: { x: event.clientX, y: event.clientY },
+      startScale: scale,
+      originalViewport: { ...state.viewport }
+    };
+    event.preventDefault();
+    document.body.style.cursor = 'move';
+    dom.stageCanvas.style.cursor = 'move';
+    window.addEventListener('pointermove', onDragMove);
+    window.addEventListener('pointerup', onDragEnd);
+    window.addEventListener('pointercancel', onDragEnd);
   }
 
   function beginDrag(event, mode, overlay, direction) {
@@ -1158,6 +1370,7 @@
     const hit = hitTest(point);
     if (!hit) {
       if (state.selectedId !== null) selectOverlay(null);
+      if (state.viewport) beginCropMove(event);
       return;
     }
 
@@ -1216,12 +1429,11 @@
     const scale = rect.width / canvasWidth() || 1;
     const side = event.currentTarget.dataset.side;
     state.drag = {
-      mode: 'extend',
+      mode: 'crop-resize',
       side,
       startClient: { x: event.clientX, y: event.clientY },
       startScale: scale,
-      originalPadding: { ...state.padding },
-      originalOverlays: state.overlays.map((overlay) => ({ overlay, x: overlay.x, y: overlay.y }))
+      originalViewport: state.viewport ? { ...state.viewport } : fullCanvasViewport()
     };
     document.body.style.cursor = side === 'n' || side === 's' ? 'ns-resize' : 'ew-resize';
     window.addEventListener('pointermove', onDragMove);
@@ -1242,7 +1454,7 @@
   function onCanvasPointerMove(event) {
     if (state.drag || !state.base || state.picker) return;
     const point = clientToStage(event.clientX, event.clientY);
-    dom.stageCanvas.style.cursor = hitTest(point) ? 'grab' : 'default';
+    dom.stageCanvas.style.cursor = hitTest(point) ? 'grab' : defaultStageCursor();
   }
 
   function onCanvasDoubleClick(event) {
@@ -1434,6 +1646,7 @@
     renderLayerList();
     updateInspector();
     updateSelectionBox();
+    updateCropUI();
   }
 
   function selectOverlay(id) {
@@ -1537,7 +1750,7 @@
     state.base = asset;
     state.overlays = [];
     state.selectedId = null;
-    state.padding = { top: 0, right: 0, bottom: 0, left: 0 };
+    state.viewport = null;
     state.background = DEFAULT_BACKGROUND;
     state.timeline = [];
     state.timelineDuration = 0;
@@ -1569,7 +1782,7 @@
     state.base = null;
     state.overlays = [];
     state.selectedId = null;
-    state.padding = { top: 0, right: 0, bottom: 0, left: 0 };
+    state.viewport = null;
     state.background = DEFAULT_BACKGROUND;
     if (dom.canvasBgColor) dom.canvasBgColor.value = DEFAULT_BACKGROUND;
     if (dom.projectName) dom.projectName.value = '';
@@ -1602,6 +1815,7 @@
     dom.stageCanvas.style.imageRendering = '';
     dom.canvasShell.style.width = '';
     dom.canvasShell.style.height = '';
+    updateCropUI();
     dom.toastContainer.replaceChildren();
     document.title = 'QuickGIF';
     window.scrollTo(0, 0);
@@ -2383,8 +2597,9 @@
 
     const timeline = state.timeline.map((entry) => ({ start: entry.start, duration: entry.duration }));
     const frameCount = timeline.length;
-    const width = canvasWidth();
-    const height = canvasHeight();
+    const view = getOutputView();
+    const width = view.width;
+    const height = view.height;
     const duration = state.timelineDuration;
     const exportCanvas = createCanvas(width, height);
     const exportCtx = exportCanvas.getContext('2d', { willReadFrequently: true });
@@ -2399,7 +2614,7 @@
         const entry = timeline[index];
         const time = entry.duration > 0 ? entry.start : 0;
         exportCtx.clearRect(0, 0, width, height);
-        drawScene(exportCtx, time);
+        drawScene(exportCtx, time, view);
 
         const data = exportCtx.getImageData(0, 0, width, height).data;
         const encoded = encodeFrameData(data, keyColors);
@@ -2423,7 +2638,7 @@
       const gifBlob = new Blob([gifBytes], { type: 'image/gif' });
       const first = timeline[0];
       exportCtx.clearRect(0, 0, width, height);
-      drawScene(exportCtx, first && first.duration > 0 ? first.start : 0);
+      drawScene(exportCtx, first && first.duration > 0 ? first.start : 0, view);
       const pngBlob = await canvasToBlob(exportCanvas, 'image/png');
       setBusyProgress('Preparing preview…', 100);
       showRenderedGif(gifBlob, gifBytes, pngBlob, { width, height, frames: frameCount, duration });
@@ -2499,7 +2714,7 @@
   dom.stageCanvas.addEventListener('pointerdown', onCanvasPointerDown);
   dom.stageCanvas.addEventListener('pointermove', onCanvasPointerMove);
   dom.stageCanvas.addEventListener('pointerleave', () => {
-    if (!state.drag && !state.picker) dom.stageCanvas.style.cursor = 'default';
+    if (!state.drag && !state.picker) dom.stageCanvas.style.cursor = defaultStageCursor();
   });
   dom.stageCanvas.addEventListener('dblclick', onCanvasDoubleClick);
 
@@ -2555,8 +2770,11 @@
     const color = normalizeHexColor(dom.canvasBgColor.value);
     if (!color) return;
     state.background = color;
+    updateCropFrame();
     renderPreview();
   });
+
+  dom.cropResetBtn.addEventListener('click', resetViewport);
 
   dom.projectName.addEventListener('input', () => {
     if (!state.base) return;
@@ -2594,7 +2812,7 @@
       button.setAttribute('aria-pressed', String(active === property));
     }
     dom.canvasShell.classList.toggle('is-picking', Boolean(state.picker));
-    dom.stageCanvas.style.cursor = state.picker ? 'crosshair' : 'default';
+    dom.stageCanvas.style.cursor = state.picker ? 'crosshair' : defaultStageCursor();
   }
 
   function cancelColorPicker() {
@@ -2645,6 +2863,7 @@
     if (picker.property === 'canvasBackground') {
       state.background = hex;
       dom.canvasBgColor.value = hex;
+      updateCropFrame();
       renderPreview();
       return;
     }
@@ -2737,8 +2956,9 @@
       else return;
 
       event.preventDefault();
-      selected.x = clamp(selected.x + dx, 0, Math.max(0, canvasWidth() - selected.width));
-      selected.y = clamp(selected.y + dy, 0, Math.max(0, canvasHeight() - selected.height));
+      const bounds = overlayBounds();
+      selected.x = clamp(selected.x + dx, bounds.minX, Math.max(bounds.minX, bounds.maxX - selected.width));
+      selected.y = clamp(selected.y + dy, bounds.minY, Math.max(bounds.minY, bounds.maxY - selected.height));
       updateSelectionBox();
       updateSelectionMeta();
       renderPreview();
