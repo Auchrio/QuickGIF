@@ -10,6 +10,7 @@ Static browser-based GIF editor built with plain HTML, CSS, and JavaScript. No b
 - Add GIF, PNG, WebP, or MP4 overlays on top of the base by file, file drop, clipboard media, or media URL. Animated GIFs, animated WebP files, and MP4 clips play, loop, and keep their transparency. Overlays can be moved, resized, and rotated.
 - Crop the rendered GIF, base GIF included, with a movable viewport that is always available on the stage: drag the dot on any edge inward to crop or outward to add background-colored space, drag a corner dot to resize two edges at once (hold `Shift` to keep the aspect ratio), and drag empty canvas space to move the crop around. The cropped-out area stays visible on screen but is greyed out outside the crop border, the part of the viewport that reaches past the canvas shows the canvas background color, and **Render** outputs the bordered area. **Desktop**, **Mobile**, and **Square** buttons under **Reset crop** snap the crop to 16:9, 9:16, or 1:1. The canvas background color defaults to white and is configurable, including a screen color picker.
 - Trim the frames of the base GIF (and of GIF/WebP/MP4 overlays) to a start/end range with the frame bar next to the frame counter: drag its side handles inward to cut frames from the start or the end (arrow keys nudge a focused handle by one frame). The bar shows the base GIF's frames, and switches to an overlay's frames while that overlay is selected. Only the selected frames are played back and rendered, and the sidebar **Frames** fields stay in sync for exact values.
+- Jump to a frame by clicking or dragging inside the highlighted range on the frame bar; the playhead marker moves and playback continues from that frame.
 - MP4 clips are decoded in the browser, treated as looping GIFs, and have their audio ignored.
 - Play/pause the animated preview.
 - Render the complete composition as an animated GIF and display it on screen so it can be copied or saved directly.
@@ -45,6 +46,7 @@ On the start page, press `Ctrl+V` / `Cmd+V` to paste a GIF, PNG, MP4, or media l
 | Move the crop | Drag empty canvas space while a crop is active (overlays keep their own move/resize handles) |
 | Reset crop | **Canvas → Reset crop** snaps the crop back to the full canvas |
 | Trim frames | Drag the sides of the frame bar next to the frame counter (it follows the selected overlay), or set exact values in **GIF → Frames** / the overlay's **Frames** field |
+| Jump to a frame | Click or drag inside the highlighted range on the frame bar (seeks the base GIF, or the selected overlay's frame) |
 | Canvas background | **Canvas → Background** in the sidebar (default white) |
 | Pick color from scene | Click the eyedropper button beside a color, then click the canvas (`Esc` cancels) |
 | Render GIF | **Render** in the header; right-click or long-press the rendered GIF for **Copy GIF** / **Save GIF**, or drag it out |

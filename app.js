@@ -98,6 +98,7 @@
     frameCropSelection: document.getElementById('frameCropSelection'),
     frameCropStart: document.getElementById('frameCropStart'),
     frameCropEnd: document.getElementById('frameCropEnd'),
+    frameCropPlayhead: document.getElementById('frameCropPlayhead'),
     frameCropRange: document.getElementById('frameCropRange'),
     stageMeta: document.getElementById('stageMeta'),
     layerCount: document.getElementById('layerCount'),
@@ -178,6 +179,7 @@
     drag: null,
     frameTarget: null,
     frameDrag: null,
+    frameSeek: null,
     dragDepth: 0
   };
 
@@ -680,21 +682,25 @@
     return total;
   }
 
-  function pickFrame(asset, time) {
+  function assetFrameIndexAt(asset, time) {
     const frames = asset.frames;
     const { start, end } = assetFrameRange(asset);
-    if (end <= start) return frames[start];
+    if (end <= start) return start;
     let total = 0;
     for (let index = start; index <= end; index += 1) total += frames[index].delay;
-    if (total <= 0) return frames[start];
+    if (total <= 0) return start;
     let local = time % total;
     if (local < 0) local += total;
     let cursor = 0;
     for (let index = start; index <= end; index += 1) {
       cursor += frames[index].delay;
-      if (local < cursor) return frames[index];
+      if (local < cursor) return index;
     }
-    return frames[end];
+    return end;
+  }
+
+  function pickFrame(asset, time) {
+    return asset.frames[assetFrameIndexAt(asset, time)];
   }
 
   function wrapText(ctx, text, maxWidth) {
@@ -884,6 +890,7 @@
     previewCtx.clearRect(0, 0, canvasWidth(), canvasHeight());
     drawScene(previewCtx, time);
     updateFrameReadout(time);
+    updateFramePlayhead(time);
   }
 
   // ---------- Timeline and playback ----------
@@ -1875,6 +1882,63 @@
     dom.frameCropRange.textContent = `${start + 1}–${end + 1}`;
     dom.frameCropStart.setAttribute('aria-label', `First included frame, currently ${start + 1}`);
     dom.frameCropEnd.setAttribute('aria-label', `Last included frame, currently ${end + 1}`);
+    updateFramePlayhead(activeTime());
+  }
+
+  function updateFramePlayhead(time) {
+    if (dom.frameCrop.hidden || !state.frameTarget) return;
+    const count = state.frameTarget.frames.length;
+    const index = assetFrameIndexAt(state.frameTarget, time);
+    const left = `${((index + 0.5) / count) * 100}%`;
+    if (dom.frameCropPlayhead.style.left !== left) dom.frameCropPlayhead.style.left = left;
+  }
+
+  // Jumps playback to the given frame of the asset the bar is showing.
+  function seekToAssetFrame(asset, index) {
+    const range = assetFrameRange(asset);
+    const target = clamp(index, range.start, range.end);
+    if (state.timelineDuration <= 0) return;
+    let offset = 0;
+    for (let i = range.start; i < target; i += 1) offset += asset.frames[i].delay;
+    if (offset >= state.timelineDuration) return;
+    state.elapsed = offset;
+    if (state.isPlaying) state.playOrigin = performance.now() - state.elapsed;
+    renderPreview();
+  }
+
+  function seekFrameAtClientX(asset, clientX) {
+    const rect = dom.frameCropTrack.getBoundingClientRect();
+    const index = frameIndexAtClientX(asset, rect, clientX);
+    const range = assetFrameRange(asset);
+    seekToAssetFrame(asset, clamp(index, range.start, range.end));
+  }
+
+  function onFrameSeekPointerDown(event) {
+    if (isBusy()) return;
+    const asset = state.frameTarget;
+    if (!asset) return;
+    if (event.button !== undefined && event.button !== 0) return;
+    blurTypingTarget();
+    event.preventDefault();
+    state.frameSeek = { asset };
+    seekFrameAtClientX(asset, event.clientX);
+    window.addEventListener('pointermove', onFrameSeekPointerMove);
+    window.addEventListener('pointerup', endFrameSeekDrag);
+    window.addEventListener('pointercancel', endFrameSeekDrag);
+  }
+
+  function onFrameSeekPointerMove(event) {
+    if (!state.frameSeek) return;
+    event.preventDefault();
+    seekFrameAtClientX(state.frameSeek.asset, event.clientX);
+  }
+
+  function endFrameSeekDrag() {
+    if (!state.frameSeek) return;
+    state.frameSeek = null;
+    window.removeEventListener('pointermove', onFrameSeekPointerMove);
+    window.removeEventListener('pointerup', endFrameSeekDrag);
+    window.removeEventListener('pointercancel', endFrameSeekDrag);
   }
 
   function setFrameRange(asset, start, end) {
@@ -2072,6 +2136,7 @@
     if (!state.base || isBusy()) return;
     if (state.drag) onDragEnd();
     endFrameDrag();
+    endFrameSeekDrag();
     state.frameTarget = null;
     cancelColorPicker();
     closeRenderOverlay();
@@ -3089,6 +3154,8 @@
     handle.addEventListener('pointerdown', onFrameHandlePointerDown);
     handle.addEventListener('keydown', onFrameHandleKeydown);
   }
+
+  dom.frameCropSelection.addEventListener('pointerdown', onFrameSeekPointerDown);
 
   dom.baseFrameEnd.addEventListener('change', () => {
     if (!state.base) return;

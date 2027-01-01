@@ -6,8 +6,8 @@
   <meta name="description" content="Browser-based GIF editor.">
   <meta name="theme-color" content="#0f1115">
   <title>QuickGIF</title>
-  <link rel="icon" href="favicon.svg?v=20270101i" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=20270101i">
+  <link rel="icon" href="favicon.svg?v=20270101j" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css?v=20270101j">
 </head>
 <body>
   <header class="topbar">
@@ -69,7 +69,8 @@
         <div class="frame-crop" id="frameCrop" hidden>
           <span class="frame-crop-label" id="frameCropLabel"></span>
           <div class="frame-crop-track" id="frameCropTrack">
-            <span class="frame-crop-selection" id="frameCropSelection"></span>
+            <span class="frame-crop-selection" id="frameCropSelection" title="Click or drag to jump to a frame"></span>
+            <span class="frame-crop-playhead" id="frameCropPlayhead" aria-hidden="true"></span>
             <button type="button" class="frame-crop-handle frame-crop-start" id="frameCropStart" data-side="start" title="Drag to trim frames from the start"></button>
             <button type="button" class="frame-crop-handle frame-crop-end" id="frameCropEnd" data-side="end" title="Drag to trim frames from the end"></button>
           </div>
@@ -265,7 +266,7 @@
 
   <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
 
-  <script src="vendor/gif-libs.min.js?v=20270101i"></script>
-  <script src="app.js?v=20270101i"></script>
+  <script src="vendor/gif-libs.min.js?v=20270101j"></script>
+  <script src="app.js?v=20270101j"></script>
 </body>
 </html>
