@@ -6,8 +6,8 @@
   <meta name="description" content="Browser-based GIF editor.">
   <meta name="theme-color" content="#0f1115">
   <title>QuickGIF</title>
-  <link rel="icon" href="favicon.svg?v=20270101h" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=20270101h">
+  <link rel="icon" href="favicon.svg?v=20270101i" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css?v=20270101i">
 </head>
 <body>
   <header class="topbar">
@@ -54,6 +54,10 @@
           <button type="button" class="extend-dot extend-e" data-side="e" title="Drag to crop or extend the output from the right" aria-label="Crop or extend the output from the right"></button>
           <button type="button" class="extend-dot extend-s" data-side="s" title="Drag to crop or extend the output from the bottom" aria-label="Crop or extend the output from the bottom"></button>
           <button type="button" class="extend-dot extend-w" data-side="w" title="Drag to crop or extend the output from the left" aria-label="Crop or extend the output from the left"></button>
+          <button type="button" class="extend-dot extend-nw" data-side="nw" title="Drag to crop or extend the output from the top-left corner (hold Shift to keep the aspect ratio)" aria-label="Crop or extend the output from the top-left corner"></button>
+          <button type="button" class="extend-dot extend-ne" data-side="ne" title="Drag to crop or extend the output from the top-right corner (hold Shift to keep the aspect ratio)" aria-label="Crop or extend the output from the top-right corner"></button>
+          <button type="button" class="extend-dot extend-se" data-side="se" title="Drag to crop or extend the output from the bottom-right corner (hold Shift to keep the aspect ratio)" aria-label="Crop or extend the output from the bottom-right corner"></button>
+          <button type="button" class="extend-dot extend-sw" data-side="sw" title="Drag to crop or extend the output from the bottom-left corner (hold Shift to keep the aspect ratio)" aria-label="Crop or extend the output from the bottom-left corner"></button>
         </div>
       </div>
       <div class="playback-bar">
@@ -62,6 +66,15 @@
           <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5h3v13H8zM13 5.5h3v13h-3z" fill="currentColor"/></svg>
         </button>
         <span class="frame-readout" id="frameReadout">Still image</span>
+        <div class="frame-crop" id="frameCrop" hidden>
+          <span class="frame-crop-label" id="frameCropLabel"></span>
+          <div class="frame-crop-track" id="frameCropTrack">
+            <span class="frame-crop-selection" id="frameCropSelection"></span>
+            <button type="button" class="frame-crop-handle frame-crop-start" id="frameCropStart" data-side="start" title="Drag to trim frames from the start"></button>
+            <button type="button" class="frame-crop-handle frame-crop-end" id="frameCropEnd" data-side="end" title="Drag to trim frames from the end"></button>
+          </div>
+          <span class="frame-crop-range" id="frameCropRange"></span>
+        </div>
         <span class="stage-meta" id="stageMeta"></span>
       </div>
     </section>
@@ -79,17 +92,28 @@
         <div class="panel-head">
           <h2>GIF</h2>
         </div>
-        <label class="field">
-          <span>Name</span>
-          <input type="text" id="projectName" maxlength="120" spellcheck="false" autocomplete="off" placeholder="Untitled">
-        </label>
+        <div class="panel-body">
+          <label class="field">
+            <span>Name</span>
+            <input type="text" id="projectName" maxlength="120" spellcheck="false" autocomplete="off" placeholder="Untitled">
+          </label>
+          <div class="field" id="baseFramesField" hidden>
+            <span>Frames</span>
+            <div class="frame-range">
+              <input type="number" id="baseFrameStart" min="1" step="1" value="1" aria-label="First included frame">
+              <span class="frame-range-sep">to</span>
+              <input type="number" id="baseFrameEnd" min="1" step="1" value="1" aria-label="Last included frame">
+              <span class="frame-range-total" id="baseFrameTotal"></span>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section class="panel">
         <div class="panel-head">
           <h2>Canvas</h2>
         </div>
-        <div class="canvas-panel-body">
+        <div class="panel-body">
           <div class="field">
             <span>Background</span>
             <div class="color-control">
@@ -99,10 +123,15 @@
               </button>
             </div>
           </div>
-          <div class="crop-details" id="cropDetails" hidden>
-            <p class="selection-meta" id="cropMeta"></p>
-            <button type="button" class="btn" id="cropResetBtn" title="Reset the crop to the full canvas">Reset crop</button>
-            <p class="crop-hint" id="cropHint">Drag the canvas to move the crop, or drag the edge dots to resize it. Everything outside the crop border stays visible but is greyed out; the render only includes the bordered area.</p>
+          <div class="crop-details">
+            <p class="selection-meta" id="cropMeta" hidden></p>
+            <button type="button" class="btn" id="cropResetBtn" hidden title="Reset the crop to the full canvas">Reset crop</button>
+            <div class="crop-presets" role="group" aria-label="Crop aspect ratio">
+              <button type="button" class="btn crop-preset" data-aspect="1.7777778" aria-pressed="false" title="Crop to a 16:9 desktop frame">Desktop</button>
+              <button type="button" class="btn crop-preset" data-aspect="0.5625" aria-pressed="false" title="Crop to a 9:16 mobile frame">Mobile</button>
+              <button type="button" class="btn crop-preset" data-aspect="1" aria-pressed="false" title="Crop to a 1:1 square frame">Square</button>
+            </div>
+            <p class="crop-hint" id="cropHint" hidden>Drag the canvas to move the crop, or drag the dots to resize it (hold Shift on a corner dot to keep the aspect ratio). Everything outside the crop border stays visible but is greyed out; the render only includes the bordered area.</p>
           </div>
         </div>
       </section>
@@ -181,6 +210,15 @@
             </div>
           </div>
           <p class="selection-meta" id="imageSelectionMeta"></p>
+          <div class="field" id="overlayFramesField" hidden>
+            <span>Frames</span>
+            <div class="frame-range">
+              <input type="number" id="overlayFrameStart" min="1" step="1" value="1" aria-label="First included frame">
+              <span class="frame-range-sep">to</span>
+              <input type="number" id="overlayFrameEnd" min="1" step="1" value="1" aria-label="Last included frame">
+              <span class="frame-range-total" id="overlayFrameTotal"></span>
+            </div>
+          </div>
           <button type="button" class="btn btn-danger" id="removeImageBtn">Remove</button>
         </div>
       </section>
@@ -227,7 +265,7 @@
 
   <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
 
-  <script src="vendor/gif-libs.min.js?v=20270101h"></script>
-  <script src="app.js?v=20270101h"></script>
+  <script src="vendor/gif-libs.min.js?v=20270101i"></script>
+  <script src="app.js?v=20270101i"></script>
 </body>
 </html>

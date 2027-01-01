@@ -41,7 +41,23 @@
     n: { title: 'Drag to crop or extend the output from the top', aria: 'Crop or extend the output from the top' },
     e: { title: 'Drag to crop or extend the output from the right', aria: 'Crop or extend the output from the right' },
     s: { title: 'Drag to crop or extend the output from the bottom', aria: 'Crop or extend the output from the bottom' },
-    w: { title: 'Drag to crop or extend the output from the left', aria: 'Crop or extend the output from the left' }
+    w: { title: 'Drag to crop or extend the output from the left', aria: 'Crop or extend the output from the left' },
+    nw: {
+      title: 'Drag to crop or extend the output from the top-left corner (hold Shift to keep the aspect ratio)',
+      aria: 'Crop or extend the output from the top-left corner'
+    },
+    ne: {
+      title: 'Drag to crop or extend the output from the top-right corner (hold Shift to keep the aspect ratio)',
+      aria: 'Crop or extend the output from the top-right corner'
+    },
+    se: {
+      title: 'Drag to crop or extend the output from the bottom-right corner (hold Shift to keep the aspect ratio)',
+      aria: 'Crop or extend the output from the bottom-right corner'
+    },
+    sw: {
+      title: 'Drag to crop or extend the output from the bottom-left corner (hold Shift to keep the aspect ratio)',
+      aria: 'Crop or extend the output from the bottom-left corner'
+    }
   };
   const MAX_CLIPBOARD_HTML_BYTES = 8 * 1024 * 1024;
   const PROXY_TIMEOUT_MS = 25000;
@@ -76,15 +92,31 @@
     extendDots: Array.from(document.querySelectorAll('.extend-dot')),
     playToggle: document.getElementById('playToggle'),
     frameReadout: document.getElementById('frameReadout'),
+    frameCrop: document.getElementById('frameCrop'),
+    frameCropLabel: document.getElementById('frameCropLabel'),
+    frameCropTrack: document.getElementById('frameCropTrack'),
+    frameCropSelection: document.getElementById('frameCropSelection'),
+    frameCropStart: document.getElementById('frameCropStart'),
+    frameCropEnd: document.getElementById('frameCropEnd'),
+    frameCropRange: document.getElementById('frameCropRange'),
     stageMeta: document.getElementById('stageMeta'),
     layerCount: document.getElementById('layerCount'),
     layerList: document.getElementById('layerList'),
     projectName: document.getElementById('projectName'),
     canvasBgColor: document.getElementById('canvasBgColor'),
     pickCanvasBgBtn: document.getElementById('pickCanvasBgBtn'),
-    cropDetails: document.getElementById('cropDetails'),
     cropResetBtn: document.getElementById('cropResetBtn'),
     cropMeta: document.getElementById('cropMeta'),
+    cropHint: document.getElementById('cropHint'),
+    cropPresets: Array.from(document.querySelectorAll('.crop-preset')),
+    baseFramesField: document.getElementById('baseFramesField'),
+    baseFrameStart: document.getElementById('baseFrameStart'),
+    baseFrameEnd: document.getElementById('baseFrameEnd'),
+    baseFrameTotal: document.getElementById('baseFrameTotal'),
+    overlayFramesField: document.getElementById('overlayFramesField'),
+    overlayFrameStart: document.getElementById('overlayFrameStart'),
+    overlayFrameEnd: document.getElementById('overlayFrameEnd'),
+    overlayFrameTotal: document.getElementById('overlayFrameTotal'),
     inspectorEmpty: document.getElementById('inspectorEmpty'),
     textInspector: document.getElementById('textInspector'),
     imageInspector: document.getElementById('imageInspector'),
@@ -144,6 +176,8 @@
     renderBytes: null,
     renderPngBlob: null,
     drag: null,
+    frameTarget: null,
+    frameDrag: null,
     dragDepth: 0
   };
 
@@ -619,16 +653,48 @@
 
   // ---------- Rendering ----------
 
+  function assetFrameRange(asset) {
+    const last = asset.frames.length - 1;
+    const range = asset.frameRange;
+    if (!range) return { start: 0, end: last };
+    const start = clamp(Math.round(range.start), 0, last);
+    const end = clamp(Math.round(range.end), start, last);
+    return { start, end };
+  }
+
+  function assetPlayFrameCount(asset) {
+    const { start, end } = assetFrameRange(asset);
+    return end - start + 1;
+  }
+
+  function assetIsAnimated(asset) {
+    const { start, end } = assetFrameRange(asset);
+    return end > start;
+  }
+
+  function assetPlayDuration(asset) {
+    const { start, end } = assetFrameRange(asset);
+    if (end <= start) return 0;
+    let total = 0;
+    for (let index = start; index <= end; index += 1) total += asset.frames[index].delay;
+    return total;
+  }
+
   function pickFrame(asset, time) {
     const frames = asset.frames;
-    if (frames.length <= 1) return frames[0];
-    const total = asset.totalDuration;
+    const { start, end } = assetFrameRange(asset);
+    if (end <= start) return frames[start];
+    let total = 0;
+    for (let index = start; index <= end; index += 1) total += frames[index].delay;
+    if (total <= 0) return frames[start];
     let local = time % total;
     if (local < 0) local += total;
-    for (let index = frames.length - 1; index >= 0; index -= 1) {
-      if (local >= frames[index].start) return frames[index];
+    let cursor = 0;
+    for (let index = start; index <= end; index += 1) {
+      cursor += frames[index].delay;
+      if (local < cursor) return frames[index];
     }
-    return frames[0];
+    return frames[end];
   }
 
   function wrapText(ctx, text, maxWidth) {
@@ -823,7 +889,15 @@
   // ---------- Timeline and playback ----------
 
   function assetTimeline(asset) {
-    return asset.frames.map((frame, index) => ({ start: frame.start, duration: frame.delay, index }));
+    const { start, end } = assetFrameRange(asset);
+    const entries = [];
+    let cursor = 0;
+    for (let index = start; index <= end; index += 1) {
+      const duration = end > start ? asset.frames[index].delay : 0;
+      entries.push({ start: cursor, duration, index });
+      cursor += duration;
+    }
+    return entries;
   }
 
   function rebuildTimeline() {
@@ -833,15 +907,15 @@
       return;
     }
 
-    if (state.base.frames.length > 1) {
+    if (assetIsAnimated(state.base)) {
       state.timeline = assetTimeline(state.base);
     } else {
       let source = null;
       for (const overlay of state.overlays) {
         if (
           overlay.type === 'image' &&
-          overlay.asset.frames.length > 1 &&
-          (!source || overlay.asset.totalDuration > source.totalDuration)
+          assetIsAnimated(overlay.asset) &&
+          (!source || assetPlayDuration(overlay.asset) > assetPlayDuration(source))
         ) {
           source = overlay.asset;
         }
@@ -934,9 +1008,10 @@
       dom.stageMeta.textContent = '';
       return;
     }
-    const base = state.base;
     const view = getOutputView();
-    const animation = base.isAnimated ? `${base.frames.length} frames · ${formatDuration(base.totalDuration)}` : 'Still image';
+    const animation = state.timelineDuration > 0
+      ? `${state.timeline.length} frames · ${formatDuration(state.timelineDuration)}`
+      : 'Still image';
     const crop = state.viewport ? ' · Cropped' : '';
     dom.stageMeta.textContent = `${view.width} × ${view.height} · ${animation}${crop}`;
   }
@@ -945,8 +1020,17 @@
 
   function updateCropUI() {
     const cropping = Boolean(state.viewport);
-    dom.cropDetails.hidden = !cropping;
+    dom.cropMeta.hidden = !cropping;
+    dom.cropResetBtn.hidden = !cropping;
+    dom.cropHint.hidden = !cropping;
     dom.canvasShell.classList.toggle('is-cropping', cropping);
+
+    for (const button of dom.cropPresets) {
+      const ratio = Number(button.dataset.aspect);
+      const active = cropping && ratio > 0 && Math.abs(state.viewport.width / state.viewport.height - ratio) / ratio < 0.02;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
 
     for (const dot of dom.extendDots) {
       const labels = DOT_LABELS[dot.dataset.side];
@@ -958,6 +1042,29 @@
     updateCropMeta();
     updateCropFrame();
     if (!state.picker && !state.drag) dom.stageCanvas.style.cursor = defaultStageCursor();
+  }
+
+  // Cuts the crop to the largest frame of the given aspect ratio, keeping its current center.
+  function applyAspectPreset(ratio) {
+    if (!state.base || isBusy() || !Number.isFinite(ratio) || ratio <= 0) return;
+    const canvasW = canvasWidth();
+    const canvasH = canvasHeight();
+    let width = canvasW;
+    let height = Math.round(width / ratio);
+    if (height > canvasH) {
+      height = canvasH;
+      width = Math.round(height * ratio);
+    }
+    width = clamp(width, MIN_VIEWPORT_SIZE, canvasW);
+    height = clamp(height, MIN_VIEWPORT_SIZE, canvasH);
+    const centerX = state.viewport ? state.viewport.x + state.viewport.width / 2 : canvasW / 2;
+    const centerY = state.viewport ? state.viewport.y + state.viewport.height / 2 : canvasH / 2;
+    applyCrop({
+      x: clamp(Math.round(centerX - width / 2), 0, Math.max(0, canvasW - width)),
+      y: clamp(Math.round(centerY - height / 2), 0, Math.max(0, canvasH - height)),
+      width,
+      height
+    });
   }
 
   function updateCropMeta() {
@@ -1001,12 +1108,16 @@
     dom.cropBackdrop.style.height = `${height}px`;
     dom.cropBackdrop.style.backgroundColor = state.background;
 
-    // The edge movers follow the crop frame so the same dots resize the viewport while cropping.
+    // The movers follow the crop frame so the same dots resize the viewport while cropping.
     const moverPositions = {
       n: { left: left + width / 2, top: top - 18 },
       s: { left: left + width / 2, top: top + height + 6 },
       e: { left: left + width + 6, top: top + height / 2 },
-      w: { left: left - 18, top: top + height / 2 }
+      w: { left: left - 18, top: top + height / 2 },
+      nw: { left: left - 18, top: top - 18 },
+      ne: { left: left + width + 6, top: top - 18 },
+      se: { left: left + width + 6, top: top + height + 6 },
+      sw: { left: left - 18, top: top + height + 6 }
     };
     for (const dot of dom.extendDots) {
       const position = moverPositions[dot.dataset.side];
@@ -1226,11 +1337,63 @@
     const created = !state.viewport && Boolean(next);
     state.viewport = next;
     if (created) {
-      showToast('The rendered GIF uses the bordered area. Drag the canvas to move it, or drag the edge dots to resize it.', 'info');
+      showToast('The rendered GIF uses the bordered area. Drag the canvas to move it, or drag the dots to resize it.', 'info');
     }
     updateCropUI();
     updateStageMeta();
     renderPreview();
+  }
+
+  // Resizes the crop from one edge, or from a corner when the side names two edges.
+  function resizeViewportEdges(original, bounds, side, dx, dy) {
+    let left = original.x;
+    let top = original.y;
+    let right = original.x + original.width;
+    let bottom = original.y + original.height;
+
+    if (side.includes('e')) {
+      const min = left + MIN_VIEWPORT_SIZE;
+      right = clamp(Math.round(right + dx), min, Math.max(min, Math.min(bounds.maxX, left + MAX_CANVAS_SIDE)));
+    } else if (side.includes('w')) {
+      const max = right - MIN_VIEWPORT_SIZE;
+      left = clamp(Math.round(left + dx), Math.min(max, Math.max(bounds.minX, right - MAX_CANVAS_SIDE)), max);
+    }
+    if (side.includes('s')) {
+      const min = top + MIN_VIEWPORT_SIZE;
+      bottom = clamp(Math.round(bottom + dy), min, Math.max(min, Math.min(bounds.maxY, top + MAX_CANVAS_SIDE)));
+    } else if (side.includes('n')) {
+      const max = bottom - MIN_VIEWPORT_SIZE;
+      top = clamp(Math.round(top + dy), Math.min(max, Math.max(bounds.minY, bottom - MAX_CANVAS_SIDE)), max);
+    }
+
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  }
+
+  // Resizes the crop from a corner while keeping the aspect ratio it had when the drag started.
+  function resizeViewportCorner(original, bounds, side, dx, dy) {
+    const growsRight = side.includes('e');
+    const growsDown = side.includes('s');
+    const anchorX = growsRight ? original.x : original.x + original.width;
+    const anchorY = growsDown ? original.y : original.y + original.height;
+    const ratio = original.width / original.height || 1;
+
+    let width = Math.max(MIN_VIEWPORT_SIZE, growsRight ? original.width + dx : original.width - dx);
+    let height = Math.max(MIN_VIEWPORT_SIZE, growsDown ? original.height + dy : original.height - dy);
+    if (width / height > ratio) width = height * ratio;
+    else height = width / ratio;
+
+    const maxWidth = Math.max(MIN_VIEWPORT_SIZE, growsRight ? bounds.maxX - anchorX : anchorX - bounds.minX);
+    const maxHeight = Math.max(MIN_VIEWPORT_SIZE, growsDown ? bounds.maxY - anchorY : anchorY - bounds.minY);
+    const limit = Math.min(1, maxWidth / width, maxHeight / height);
+    width = clamp(Math.round(width * limit), MIN_VIEWPORT_SIZE, MAX_CANVAS_SIDE);
+    height = clamp(Math.round(width / ratio), MIN_VIEWPORT_SIZE, MAX_CANVAS_SIDE);
+
+    return {
+      x: growsRight ? anchorX : anchorX - width,
+      y: growsDown ? anchorY : anchorY - height,
+      width,
+      height
+    };
   }
 
   function onDragMove(event) {
@@ -1243,26 +1406,13 @@
       const dy = (event.clientY - drag.startClient.y) / drag.startScale;
       const original = drag.originalViewport;
       const bounds = cropBounds();
-      let left = original.x;
-      let top = original.y;
-      let right = original.x + original.width;
-      let bottom = original.y + original.height;
-
-      if (drag.side === 'e') {
-        const min = left + MIN_VIEWPORT_SIZE;
-        right = clamp(Math.round(right + dx), min, Math.max(min, Math.min(bounds.maxX, left + MAX_CANVAS_SIDE)));
-      } else if (drag.side === 'w') {
-        const max = right - MIN_VIEWPORT_SIZE;
-        left = clamp(Math.round(left + dx), Math.min(max, Math.max(bounds.minX, right - MAX_CANVAS_SIDE)), max);
-      } else if (drag.side === 's') {
-        const min = top + MIN_VIEWPORT_SIZE;
-        bottom = clamp(Math.round(bottom + dy), min, Math.max(min, Math.min(bounds.maxY, top + MAX_CANVAS_SIDE)));
-      } else if (drag.side === 'n') {
-        const max = bottom - MIN_VIEWPORT_SIZE;
-        top = clamp(Math.round(top + dy), Math.min(max, Math.max(bounds.minY, bottom - MAX_CANVAS_SIDE)), max);
-      }
-
-      applyCrop({ x: left, y: top, width: right - left, height: bottom - top });
+      const side = drag.side;
+      const corner = side.length === 2;
+      applyCrop(
+        corner && event.shiftKey
+          ? resizeViewportCorner(original, bounds, side, dx, dy)
+          : resizeViewportEdges(original, bounds, side, dx, dy)
+      );
       return;
     }
 
@@ -1477,7 +1627,7 @@
   }
 
   function assetOverlaySubtitle(asset) {
-    if (asset.isAnimated) return `${asset.frames.length} frames`;
+    if (assetIsAnimated(asset)) return `${assetPlayFrameCount(asset)} frames`;
     return assetTypeLabel(asset);
   }
 
@@ -1630,7 +1780,8 @@
     dom.imageThumb.append(thumb);
     dom.imageName.textContent = overlay.name;
     dom.imageName.title = overlay.name;
-    dom.imageMeta.textContent = `${assetTypeLabel(asset)} · ${asset.width} × ${asset.height}${asset.isAnimated ? ` · ${asset.frames.length} frames` : ''}`;
+    dom.imageMeta.textContent = `${assetTypeLabel(asset)} · ${asset.width} × ${asset.height}${assetIsAnimated(asset) ? ` · ${assetPlayFrameCount(asset)} frames` : ''}`;
+    syncFrameRangeField(dom.overlayFramesField, dom.overlayFrameStart, dom.overlayFrameEnd, dom.overlayFrameTotal, asset);
     updateSelectionMeta();
   }
 
@@ -1638,6 +1789,7 @@
     updateInspector();
     updateSelectionBox();
     renderLayerList();
+    updateFrameCropUI();
   }
 
   function refreshEditorUI() {
@@ -1647,6 +1799,151 @@
     updateInspector();
     updateSelectionBox();
     updateCropUI();
+    syncFrameRangeField(dom.baseFramesField, dom.baseFrameStart, dom.baseFrameEnd, dom.baseFrameTotal, state.base);
+    updateFrameCropUI();
+  }
+
+  // ---------- Frame range ----------
+
+  function syncFrameRangeField(field, startInput, endInput, total, asset) {
+    if (!asset || asset.frames.length <= 1) {
+      field.hidden = true;
+      return;
+    }
+    const { start, end } = assetFrameRange(asset);
+    const count = asset.frames.length;
+    field.hidden = false;
+    startInput.max = String(count);
+    endInput.max = String(count);
+    startInput.value = String(start + 1);
+    endInput.value = String(end + 1);
+    total.textContent = `of ${count}`;
+  }
+
+  function commitFrameRange(asset, input, edited) {
+    if (!asset || asset.frames.length <= 1) return;
+    const last = asset.frames.length - 1;
+    const parsed = Math.round(Number(input.value));
+    if (!Number.isFinite(parsed)) return;
+    const current = assetFrameRange(asset);
+    let start = current.start;
+    let end = current.end;
+    const value = clamp(parsed - 1, 0, last);
+    if (edited === 'start') {
+      start = value;
+      if (start > end) end = start;
+    } else {
+      end = value;
+      if (end < start) start = end;
+    }
+    if (start === 0 && end === last) delete asset.frameRange;
+    else asset.frameRange = { start, end };
+  }
+
+  function applyFrameRangeChange() {
+    rebuildAndSyncPlayback();
+    refreshEditorUI();
+    renderPreview();
+  }
+
+  // The frame bar trims the base GIF, or the GIF overlay that is currently selected.
+  function frameCropAsset() {
+    const overlay = getSelectedOverlay();
+    if (overlay && overlay.type === 'image') return { asset: overlay.asset, label: overlay.name };
+    return { asset: state.base, label: 'Base' };
+  }
+
+  function updateFrameCropUI() {
+    const { asset, label } = frameCropAsset();
+    state.frameTarget = state.base && asset && asset.frames.length > 1 ? asset : null;
+    if (!state.frameTarget) {
+      dom.frameCrop.hidden = true;
+      return;
+    }
+
+    const count = state.frameTarget.frames.length;
+    const { start, end } = assetFrameRange(state.frameTarget);
+    dom.frameCrop.hidden = false;
+    dom.frameCropLabel.textContent = label;
+    dom.frameCropLabel.title = label;
+    dom.frameCropTrack.style.setProperty('--frame-count', String(count));
+    dom.frameCropTrack.classList.toggle('has-ticks', count <= 40);
+    dom.frameCropSelection.style.left = `${(start / count) * 100}%`;
+    dom.frameCropSelection.style.width = `${((end - start + 1) / count) * 100}%`;
+    dom.frameCropStart.style.left = `${(start / count) * 100}%`;
+    dom.frameCropEnd.style.left = `${((end + 1) / count) * 100}%`;
+    dom.frameCropRange.textContent = `${start + 1}–${end + 1}`;
+    dom.frameCropStart.setAttribute('aria-label', `First included frame, currently ${start + 1}`);
+    dom.frameCropEnd.setAttribute('aria-label', `Last included frame, currently ${end + 1}`);
+  }
+
+  function setFrameRange(asset, start, end) {
+    const last = asset.frames.length - 1;
+    const nextStart = clamp(Math.round(start), 0, last);
+    const nextEnd = clamp(Math.round(end), nextStart, last);
+    const current = assetFrameRange(asset);
+    if (nextStart === current.start && nextEnd === current.end) return false;
+    if (nextStart === 0 && nextEnd === last) delete asset.frameRange;
+    else asset.frameRange = { start: nextStart, end: nextEnd };
+    applyFrameRangeChange();
+    return true;
+  }
+
+  function frameIndexAtClientX(asset, trackRect, clientX) {
+    const count = asset.frames.length;
+    const ratio = clamp((clientX - trackRect.left) / Math.max(1, trackRect.width), 0, 0.999999);
+    return clamp(Math.floor(ratio * count), 0, count - 1);
+  }
+
+  function onFrameDragMove(event) {
+    const drag = state.frameDrag;
+    if (!drag) return;
+    event.preventDefault();
+    const rect = dom.frameCropTrack.getBoundingClientRect();
+    const index = frameIndexAtClientX(drag.asset, rect, event.clientX);
+    const current = assetFrameRange(drag.asset);
+    if (drag.side === 'start') setFrameRange(drag.asset, Math.min(index, current.end), current.end);
+    else setFrameRange(drag.asset, current.start, Math.max(index, current.start));
+  }
+
+  function endFrameDrag() {
+    if (!state.frameDrag) return;
+    state.frameDrag = null;
+    document.body.style.cursor = '';
+    window.removeEventListener('pointermove', onFrameDragMove);
+    window.removeEventListener('pointerup', endFrameDrag);
+    window.removeEventListener('pointercancel', endFrameDrag);
+  }
+
+  function onFrameHandlePointerDown(event) {
+    if (isBusy()) return;
+    const asset = state.frameTarget;
+    if (!asset) return;
+    if (event.button !== undefined && event.button !== 0) return;
+    blurTypingTarget();
+    event.preventDefault();
+    state.frameDrag = {
+      asset,
+      side: event.currentTarget.dataset.side
+    };
+    document.body.style.cursor = 'ew-resize';
+    window.addEventListener('pointermove', onFrameDragMove);
+    window.addEventListener('pointerup', endFrameDrag);
+    window.addEventListener('pointercancel', endFrameDrag);
+  }
+
+  function onFrameHandleKeydown(event) {
+    const asset = state.frameTarget;
+    if (!asset) return;
+    const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const current = assetFrameRange(asset);
+    if (event.currentTarget.dataset.side === 'start') {
+      setFrameRange(asset, Math.min(current.start + step, current.end), current.end);
+    } else {
+      setFrameRange(asset, current.start, Math.max(current.end + step, current.start));
+    }
   }
 
   function selectOverlay(id) {
@@ -1774,6 +2071,8 @@
   function closeProject() {
     if (!state.base || isBusy()) return;
     if (state.drag) onDragEnd();
+    endFrameDrag();
+    state.frameTarget = null;
     cancelColorPicker();
     closeRenderOverlay();
 
@@ -2775,6 +3074,41 @@
   });
 
   dom.cropResetBtn.addEventListener('click', resetViewport);
+
+  for (const button of dom.cropPresets) {
+    button.addEventListener('click', () => applyAspectPreset(Number(button.dataset.aspect)));
+  }
+
+  dom.baseFrameStart.addEventListener('change', () => {
+    if (!state.base) return;
+    commitFrameRange(state.base, dom.baseFrameStart, 'start');
+    applyFrameRangeChange();
+  });
+
+  for (const handle of [dom.frameCropStart, dom.frameCropEnd]) {
+    handle.addEventListener('pointerdown', onFrameHandlePointerDown);
+    handle.addEventListener('keydown', onFrameHandleKeydown);
+  }
+
+  dom.baseFrameEnd.addEventListener('change', () => {
+    if (!state.base) return;
+    commitFrameRange(state.base, dom.baseFrameEnd, 'end');
+    applyFrameRangeChange();
+  });
+
+  dom.overlayFrameStart.addEventListener('change', () => {
+    const overlay = getSelectedOverlay();
+    if (!overlay || overlay.type !== 'image') return;
+    commitFrameRange(overlay.asset, dom.overlayFrameStart, 'start');
+    applyFrameRangeChange();
+  });
+
+  dom.overlayFrameEnd.addEventListener('change', () => {
+    const overlay = getSelectedOverlay();
+    if (!overlay || overlay.type !== 'image') return;
+    commitFrameRange(overlay.asset, dom.overlayFrameEnd, 'end');
+    applyFrameRangeChange();
+  });
 
   dom.projectName.addEventListener('input', () => {
     if (!state.base) return;

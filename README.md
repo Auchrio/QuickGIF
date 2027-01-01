@@ -8,7 +8,8 @@ Static browser-based GIF editor built with plain HTML, CSS, and JavaScript. No b
 - Add text boxes with a white background. Text boxes can be moved, resized, rotated, and edited (text, font family, font weight, text color, background color). Text defaults to black and automatically uses the largest font size that fits the box.
 - Text color, text box background, and canvas background controls include an in-app color picker. Click the picker button, then click anywhere on the canvas to sample a color from the current scene.
 - Add GIF, PNG, WebP, or MP4 overlays on top of the base by file, file drop, clipboard media, or media URL. Animated GIFs, animated WebP files, and MP4 clips play, loop, and keep their transparency. Overlays can be moved, resized, and rotated.
-- Crop the rendered GIF, base GIF included, with a movable viewport that is always available on the stage: drag the dot on any edge inward to crop or outward to add background-colored space, and drag empty canvas space to move the crop around. The cropped-out area stays visible on screen but is greyed out outside the crop border, the part of the viewport that reaches past the canvas shows the canvas background color, and **Render** outputs the bordered area. The canvas background color defaults to white and is configurable, including a screen color picker.
+- Crop the rendered GIF, base GIF included, with a movable viewport that is always available on the stage: drag the dot on any edge inward to crop or outward to add background-colored space, drag a corner dot to resize two edges at once (hold `Shift` to keep the aspect ratio), and drag empty canvas space to move the crop around. The cropped-out area stays visible on screen but is greyed out outside the crop border, the part of the viewport that reaches past the canvas shows the canvas background color, and **Render** outputs the bordered area. **Desktop**, **Mobile**, and **Square** buttons under **Reset crop** snap the crop to 16:9, 9:16, or 1:1. The canvas background color defaults to white and is configurable, including a screen color picker.
+- Trim the frames of the base GIF (and of GIF/WebP/MP4 overlays) to a start/end range with the frame bar next to the frame counter: drag its side handles inward to cut frames from the start or the end (arrow keys nudge a focused handle by one frame). The bar shows the base GIF's frames, and switches to an overlay's frames while that overlay is selected. Only the selected frames are played back and rendered, and the sidebar **Frames** fields stay in sync for exact values.
 - MP4 clips are decoded in the browser, treated as looping GIFs, and have their audio ignored.
 - Play/pause the animated preview.
 - Render the complete composition as an animated GIF and display it on screen so it can be copied or saved directly.
@@ -39,8 +40,11 @@ On the start page, press `Ctrl+V` / `Cmd+V` to paste a GIF, PNG, MP4, or media l
 | Resize overlay | Drag any of the eight handles |
 | Rotate overlay | Drag the round rotate handle above the selection box (`Shift` snaps to 15°; double-click the handle to reset to 0°) |
 | Crop or extend the output | Drag the dot on any edge inward to crop or outward to add background space. The area outside the crop border is greyed out and the render only includes the bordered area |
+| Resize the crop from a corner | Drag a corner dot (`Shift` keeps the current aspect ratio) |
+| Crop aspect ratio | **Canvas → Desktop** (16:9), **Mobile** (9:16), or **Square** (1:1) |
 | Move the crop | Drag empty canvas space while a crop is active (overlays keep their own move/resize handles) |
 | Reset crop | **Canvas → Reset crop** snaps the crop back to the full canvas |
+| Trim frames | Drag the sides of the frame bar next to the frame counter (it follows the selected overlay), or set exact values in **GIF → Frames** / the overlay's **Frames** field |
 | Canvas background | **Canvas → Background** in the sidebar (default white) |
 | Pick color from scene | Click the eyedropper button beside a color, then click the canvas (`Esc` cancels) |
 | Render GIF | **Render** in the header; right-click or long-press the rendered GIF for **Copy GIF** / **Save GIF**, or drag it out |
@@ -57,7 +61,8 @@ Keyboard shortcuts are ignored while typing in an input or textarea.
 - **Render** outputs the crop viewport, which is the full canvas until you drag an edge mover. The crop can be smaller than the GIF or reach past the canvas, where it is filled with the background color.
 - Base GIF frame delays are rounded to 10 ms; sub-20 ms delays are normalized to 100 ms to match browser playback.
 - Animated overlays loop to fill the base timeline.
-- If the base is still and an overlay is animated, the longest animated overlay supplies the output timeline.
+- If the base is still (or trimmed to a single frame) and an overlay is animated, the longest animated overlay supplies the output timeline.
+- Frame range trims apply to both playback and render: only the chosen frames (with their delays) are included. Trimming an asset to a single frame treats it as a still image.
 - The canvas background color fills the output, so the rendered result is opaque. Overlays keep their transparency over the background.
 - Each frame is quantized to at most 256 colors; exact canvas background, text box, and text colors are preserved.
 - **Render** encodes the complete GIF and shows it in a render preview dialog. Right-click or long-press the rendered GIF to **Copy GIF** (animated HTML image plus PNG fallback for rich targets) or **Save GIF** (downloads the `.gif`), or drag it out as a `.gif` file. Press `Esc` or **Close** to return to the editor.
