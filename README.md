@@ -6,7 +6,7 @@ Static browser-based GIF editor built with plain HTML, CSS, and JavaScript. No b
 
 - Open, drop, or paste a GIF, PNG, or MP4 clip as the base media. Pasting a media URL (for example a Discord GIF link, MP4 link, Giphy page link, or Tenor page link) also works.
 - Add text boxes with a white background. Text boxes can be moved, resized, rotated, and edited (text, font weight, text color, background color). Text defaults to black and automatically uses the largest font size that fits the box.
-- Text and background color controls each include a screen color picker button (EyeDropper API) where supported by the browser.
+- Text color, text box background, and canvas background controls include an in-app color picker. Click the picker button, then click anywhere on the canvas to sample a color from the current scene.
 - Add GIF, PNG, or MP4 overlays on top of the base by file, file drop, clipboard media, or media URL. Animated GIFs and MP4 clips play, loop, and keep their transparency. Overlays can be moved, resized, and rotated.
 - Extend the canvas with background-colored whitespace by dragging the dot on any edge. The canvas background color defaults to white and is configurable, including a screen color picker.
 - MP4 clips are decoded in the browser, treated as looping GIFs, and have their audio ignored.
@@ -37,7 +37,8 @@ On the start page, press `Ctrl+V` / `Cmd+V` to paste a GIF, PNG, MP4, or media l
 | Resize overlay | Drag any of the eight handles |
 | Rotate overlay | Drag the round rotate handle above the selection box (`Shift` snaps to 15°; double-click the handle to reset to 0°) |
 | Extend or shrink canvas | Drag the dot on any edge outward to add whitespace or inward to shrink it |
-| Canvas background | **Canvas → Background** in the sidebar (default white), with a screen color picker button |
+| Canvas background | **Canvas → Background** in the sidebar (default white) |
+| Pick color from scene | Click the eyedropper button beside a color, then click the canvas (`Esc` cancels) |
 | Render GIF | **Render** in the header; right-click or long-press the rendered GIF for **Copy GIF** / **Save GIF**, or drag it out |
 | Add overlay | **Add GIF/PNG/MP4**, drop files on the editor, or paste media/link while a base is open |
 | Paste media or media URL | `Ctrl+V` / `Cmd+V`: opens as the base on the start page, or adds as an overlay in an open project |
@@ -87,7 +88,6 @@ THIRD_PARTY_NOTICES.md      Licenses for vendored libraries
 - MP4 clips are sampled at up to 15 fps, capped at 180 frames, and scaled to at most 480 px on the longest side. Longer clips still loop over their full duration at a lower effective frame rate. Audio is ignored.
 - Pasted links must be reachable from the browser and allow cross-origin (CORS) fetching. Discord media links, Giphy page links, and Tenor page links work (Giphy and Tenor pages are resolved to their direct CORS-enabled GIF media without fetching the HTML page).
 - When a link blocks direct cross-origin requests, the app automatically retries the link through public CORS proxies. This sends the pasted URL to those third-party proxy services. You can replace the proxy list in `CORS_PROXY_BUILDERS` in `app.js` with your own proxy if you prefer.
-- Screen color picking uses the EyeDropper API, which requires a supporting browser (Chromium-based) and a secure context (HTTPS or localhost).
 - A browser's native right-click **Copy image** only copies the first frame of an animated GIF. Use the render preview's **Copy GIF** for rich/HTML targets or **Save GIF** for apps that require a bitmap or `.gif` file.
 - GIFs over 8 MB are copied as the first-frame PNG; use **Save GIF** for the full animation.
 - Public CORS proxies can be slow, rate-limited, or unavailable. The app tries several in order and reports an error if all fail.

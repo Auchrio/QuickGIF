@@ -224,6 +224,17 @@ svg {
   box-shadow: 0 0 0 1px var(--border);
 }
 
+.canvas-shell.is-picking,
+.canvas-shell.is-picking #stageCanvas {
+  cursor: crosshair;
+}
+
+.canvas-shell.is-picking .selection,
+.canvas-shell.is-picking .selection *,
+.canvas-shell.is-picking .extend-dot {
+  pointer-events: none;
+}
+
 #stageCanvas {
   display: block;
   width: 100%;
@@ -754,6 +765,17 @@ input[type="color"] {
 .pick-btn:hover {
   background: #252a37;
   border-color: #414959;
+}
+
+.pick-btn.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.pick-btn.is-active:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 .pick-btn svg {

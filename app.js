@@ -98,6 +98,7 @@
     base: null,
     overlays: [],
     selectedId: null,
+    picker: null,
     padding: { top: 0, right: 0, bottom: 0, left: 0 },
     background: DEFAULT_BACKGROUND,
     nextOverlayId: 1,
@@ -1145,13 +1146,13 @@
   }
 
   function onCanvasPointerMove(event) {
-    if (state.drag || !state.base) return;
+    if (state.drag || !state.base || state.picker) return;
     const point = clientToStage(event.clientX, event.clientY);
     dom.stageCanvas.style.cursor = hitTest(point) ? 'grab' : 'default';
   }
 
   function onCanvasDoubleClick(event) {
-    if (!state.base || isBusy()) return;
+    if (!state.base || isBusy() || state.picker) return;
     const point = clientToStage(event.clientX, event.clientY);
     const hit = hitTest(point);
     if (!hit || hit.type !== 'text') return;
@@ -1410,6 +1411,7 @@
 
   function deleteOverlay(id) {
     if (isBusy()) return;
+    cancelColorPicker();
     const index = state.overlays.findIndex((overlay) => String(overlay.id) === String(id));
     if (index < 0) return;
 
@@ -1431,6 +1433,7 @@
   // ---------- Opening files and adding overlays ----------
 
   function applyNewBase(asset) {
+    cancelColorPicker();
     cancelAnimationFrame(state.rafId);
     state.rafId = 0;
     state.base = asset;
@@ -1459,6 +1462,7 @@
   function closeProject() {
     if (!state.base || isBusy()) return;
     if (state.drag) onDragEnd();
+    cancelColorPicker();
     closeRenderOverlay();
 
     cancelAnimationFrame(state.rafId);
@@ -2368,7 +2372,7 @@
   dom.stageCanvas.addEventListener('pointerdown', onCanvasPointerDown);
   dom.stageCanvas.addEventListener('pointermove', onCanvasPointerMove);
   dom.stageCanvas.addEventListener('pointerleave', () => {
-    if (!state.drag) dom.stageCanvas.style.cursor = 'default';
+    if (!state.drag && !state.picker) dom.stageCanvas.style.cursor = 'default';
   });
   dom.stageCanvas.addEventListener('dblclick', onCanvasDoubleClick);
 
@@ -2424,61 +2428,108 @@
     return match ? `#${match[1].toLowerCase()}` : null;
   }
 
-  async function pickColorFromScreen(property) {
-    const overlay = getSelectedOverlay();
-    if (!overlay || overlay.type !== 'text' || isBusy()) return;
-
-    if (typeof window.EyeDropper !== 'function') {
-      showToast('Screen color picking is not supported in this browser.', 'error');
-      return;
-    }
-
-    const overlayId = overlay.id;
-    try {
-      const result = await new window.EyeDropper().open();
-      const color = normalizeHexColor(result && result.sRGBHex);
-      if (!color) throw new Error('No color was returned.');
-      const current = getOverlayById(overlayId);
-      if (!current || current.type !== 'text') return;
-      current[property] = color;
-      if (state.selectedId !== null && String(state.selectedId) === String(overlayId)) {
-        if (property === 'textColor') dom.propTextColor.value = color;
-        else dom.propBgColor.value = color;
-      }
-      renderPreview();
-    } catch (error) {
-      if (error && error.name === 'AbortError') return;
-      console.warn('Screen color picker failed', error);
-      showToast('Could not pick a color from the screen.', 'error');
-    }
+  function rgbToHex(red, green, blue) {
+    return `#${[red, green, blue]
+      .map((value) => clamp(Math.round(value), 0, 255).toString(16).padStart(2, '0'))
+      .join('')}`;
   }
 
-  async function pickCanvasBackgroundFromScreen() {
-    if (!state.base || isBusy()) return;
-
-    if (typeof window.EyeDropper !== 'function') {
-      showToast('Screen color picking is not supported in this browser.', 'error');
-      return;
+  function updatePickerUI() {
+    const active = state.picker ? state.picker.property : null;
+    const buttons = [
+      [dom.pickTextColorBtn, 'textColor'],
+      [dom.pickBgColorBtn, 'bgColor'],
+      [dom.pickCanvasBgBtn, 'canvasBackground']
+    ];
+    for (const [button, property] of buttons) {
+      button.classList.toggle('is-active', active === property);
+      button.setAttribute('aria-pressed', String(active === property));
     }
+    dom.canvasShell.classList.toggle('is-picking', Boolean(state.picker));
+    dom.stageCanvas.style.cursor = state.picker ? 'crosshair' : 'default';
+  }
 
-    try {
-      const result = await new window.EyeDropper().open();
-      const color = normalizeHexColor(result && result.sRGBHex);
-      if (!color) throw new Error('No color was returned.');
+  function cancelColorPicker() {
+    if (!state.picker) return;
+    state.picker = null;
+    updatePickerUI();
+  }
+
+  function startColorPicker(property) {
+    if (isBusy()) return;
+    if (property === 'canvasBackground') {
       if (!state.base) return;
-      state.background = color;
-      dom.canvasBgColor.value = color;
-      renderPreview();
-    } catch (error) {
-      if (error && error.name === 'AbortError') return;
-      console.warn('Screen color picker failed', error);
-      showToast('Could not pick a color from the screen.', 'error');
+    } else {
+      const overlay = getSelectedOverlay();
+      if (!overlay || overlay.type !== 'text') return;
     }
+
+    if (state.picker && state.picker.property === property) {
+      cancelColorPicker();
+      return;
+    }
+
+    const overlay = getSelectedOverlay();
+    state.picker = { property, overlayId: overlay ? overlay.id : null };
+    blurTypingTarget();
+    updatePickerUI();
+    showToast('Click the canvas to pick a color.', 'info');
   }
 
-  dom.pickTextColorBtn.addEventListener('click', () => pickColorFromScreen('textColor'));
-  dom.pickBgColorBtn.addEventListener('click', () => pickColorFromScreen('bgColor'));
-  dom.pickCanvasBgBtn.addEventListener('click', pickCanvasBackgroundFromScreen);
+  function sampleColorFromScene(clientX, clientY) {
+    if (!state.base) return null;
+    const rect = dom.canvasShell.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
+
+    const maxX = Math.max(0, dom.stageCanvas.width - 1);
+    const maxY = Math.max(0, dom.stageCanvas.height - 1);
+    const x = clamp(Math.floor(((clientX - rect.left) / rect.width) * dom.stageCanvas.width), 0, maxX);
+    const y = clamp(Math.floor(((clientY - rect.top) / rect.height) * dom.stageCanvas.height), 0, maxY);
+    const data = previewCtx.getImageData(x, y, 1, 1).data;
+    return rgbToHex(data[0], data[1], data[2]);
+  }
+
+  function applyPickedSceneColor(hex) {
+    const picker = state.picker;
+    if (!picker || !hex) return;
+
+    if (picker.property === 'canvasBackground') {
+      state.background = hex;
+      dom.canvasBgColor.value = hex;
+      renderPreview();
+      return;
+    }
+
+    const overlay = getOverlayById(picker.overlayId);
+    if (!overlay || overlay.type !== 'text') return;
+    overlay[picker.property] = hex;
+    if (picker.property === 'textColor') dom.propTextColor.value = hex;
+    else dom.propBgColor.value = hex;
+    renderPreview();
+  }
+
+  function onScenePickerPointerDown(event) {
+    if (!state.picker) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const color = sampleColorFromScene(event.clientX, event.clientY);
+    if (!color) return;
+    applyPickedSceneColor(color);
+    cancelColorPicker();
+  }
+
+  dom.pickTextColorBtn.addEventListener('click', () => startColorPicker('textColor'));
+  dom.pickBgColorBtn.addEventListener('click', () => startColorPicker('bgColor'));
+  dom.pickCanvasBgBtn.addEventListener('click', () => startColorPicker('canvasBackground'));
+  dom.canvasShell.addEventListener('pointerdown', onScenePickerPointerDown, true);
+  window.addEventListener('pointerdown', (event) => {
+    if (!state.picker) return;
+    const target = event.target;
+    if (target instanceof Node && dom.canvasShell.contains(target)) return;
+    if (target instanceof Element && target.closest('.pick-btn')) return;
+    cancelColorPicker();
+  }, true);
 
   dom.removeTextBtn.addEventListener('click', deleteSelectedOverlay);
   dom.removeImageBtn.addEventListener('click', deleteSelectedOverlay);
@@ -2504,6 +2555,14 @@
     }
     if (!state.base || isTypingTarget(event.target) || isBusy()) return;
     const selected = getSelectedOverlay();
+
+    if (state.picker) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelColorPicker();
+      }
+      return;
+    }
 
     if (event.key === 'Escape') {
       if (state.selectedId !== null) {
