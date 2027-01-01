@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -6,8 +6,8 @@
   <meta name="description" content="Browser-based GIF editor.">
   <meta name="theme-color" content="#0f1115">
   <title>QuickGIF</title>
-  <link rel="icon" href="favicon.svg?v=20270101r" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=20270101r">
+  <link rel="icon" href="favicon.svg?v=20270101x" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css?v=20270101x">
 </head>
 <body>
   <header class="topbar">
@@ -34,9 +34,15 @@
     <section class="stage-column">
       <div class="canvas-viewport" id="canvasViewport">
         <div class="canvas-shell" id="canvasShell">
-          <span class="crop-backdrop" id="cropBackdrop" aria-hidden="true" hidden></span>
           <canvas id="stageCanvas" aria-label="GIF preview"></canvas>
           <span class="crop-frame" id="cropFrame" aria-hidden="true" hidden></span>
+          <span class="crop-dim" id="cropDim" aria-hidden="true" hidden>
+            <span class="crop-dim-part" id="cropDimTop"></span>
+            <span class="crop-dim-part" id="cropDimBottom"></span>
+            <span class="crop-dim-part" id="cropDimLeft"></span>
+            <span class="crop-dim-part" id="cropDimRight"></span>
+          </span>
+          <span class="crop-center-dot" id="cropCenterDot" aria-hidden="true" hidden></span>
           <span class="snap-guide snap-guide-x" id="snapGuideX" aria-hidden="true" hidden></span>
           <span class="snap-guide snap-guide-y" id="snapGuideY" aria-hidden="true" hidden></span>
           <div class="selection" id="selection" hidden>
@@ -48,7 +54,7 @@
             <span class="handle handle-s" data-dir="s" aria-hidden="true"></span>
             <span class="handle handle-sw" data-dir="sw" aria-hidden="true"></span>
             <span class="handle handle-w" data-dir="w" aria-hidden="true"></span>
-            <button type="button" class="rotate-handle" id="rotateHandle" title="Drag to rotate · Shift snaps to 15° · Double-click to reset" aria-label="Rotate overlay">
+            <button type="button" class="rotate-handle" id="rotateHandle" title="Drag to rotate Â· Shift snaps to 15Â° Â· Double-click to reset" aria-label="Rotate overlay">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
             </button>
           </div>
@@ -134,7 +140,7 @@
               <button type="button" class="btn crop-preset" data-aspect="0.5625" aria-pressed="false" title="Crop to a 9:16 mobile frame">Mobile</button>
               <button type="button" class="btn crop-preset" data-aspect="1" aria-pressed="false" title="Crop to a 1:1 square frame">Square</button>
             </div>
-            <p class="crop-hint" id="cropHint" hidden>Drag the canvas to move the crop, or drag the dots to resize it (hold Shift on a corner dot to keep the aspect ratio). Everything outside the crop border stays visible but is greyed out; the render only includes the bordered area.</p>
+            <p class="crop-hint" id="cropHint" hidden>Drag the canvas to move the crop, or drag the dots to resize it (hold Shift on a corner dot to keep the aspect ratio). The part of the image outside the crop border stays visible but is dimmed; the render only includes the bordered area.</p>
           </div>
         </div>
       </section>
@@ -215,7 +221,7 @@
           <div class="field">
             <span>Size</span>
             <div class="size-row">
-              <input type="range" id="propFontSize" min="4" step="1" value="32" aria-label="Text size" title="Text size · starts at the largest size that fits the box · double-click to go back to auto">
+              <input type="range" id="propFontSize" min="4" step="1" value="32" aria-label="Text size" title="Text size Â· starts at the largest size that fits the box Â· double-click to go back to auto">
               <input type="number" id="propFontSizeValue" min="4" step="1" value="32" aria-label="Text size in pixels" title="Double-click to go back to auto">
               <span class="size-unit">px</span>
             </div>
@@ -299,7 +305,7 @@
   <div class="busy-overlay" id="busyOverlay" hidden role="alertdialog" aria-modal="true" aria-labelledby="busyTitle">
     <div class="busy-card">
       <span class="spinner" aria-hidden="true"></span>
-      <h2 id="busyTitle">Working…</h2>
+      <h2 id="busyTitle">Workingâ€¦</h2>
       <p id="busyDetail"></p>
       <div class="progress-track" id="busyProgressTrack" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>
         <span id="busyProgressBar"></span>
@@ -342,7 +348,7 @@
 
   <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="false"></div>
 
-  <script src="vendor/gif-libs.min.js?v=20270101r"></script>
-  <script src="app.js?v=20270101r"></script>
+  <script src="vendor/gif-libs.min.js?v=20270101x"></script>
+  <script src="app.js?v=20270101x"></script>
 </body>
 </html>

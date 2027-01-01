@@ -36,7 +36,6 @@
   const MP4_MAX_FRAMES = 180;
   const MP4_MAX_SIDE = 480;
   const DEFAULT_BACKGROUND = '#ffffff';
-  const MAX_CANVAS_SIDE = 4096;
   const MIN_VIEWPORT_SIZE = 16;
   const STAGE_MARGIN = 64;
   const SNAP_THRESHOLD_PX = 6;
@@ -88,8 +87,15 @@
     canvasViewport: document.getElementById('canvasViewport'),
     canvasShell: document.getElementById('canvasShell'),
     stageCanvas: document.getElementById('stageCanvas'),
-    cropBackdrop: document.getElementById('cropBackdrop'),
     cropFrame: document.getElementById('cropFrame'),
+    cropDim: document.getElementById('cropDim'),
+    cropDimParts: {
+      top: document.getElementById('cropDimTop'),
+      bottom: document.getElementById('cropDimBottom'),
+      left: document.getElementById('cropDimLeft'),
+      right: document.getElementById('cropDimRight')
+    },
+    cropCenterDot: document.getElementById('cropCenterDot'),
     snapGuideX: document.getElementById('snapGuideX'),
     snapGuideY: document.getElementById('snapGuideY'),
     selection: document.getElementById('selection'),
@@ -187,7 +193,6 @@
     selectedId: null,
     picker: null,
     viewport: null,
-    cropMargin: { x: 0, y: 0 },
     background: DEFAULT_BACKGROUND,
     nextOverlayId: 1,
     timeline: [],
@@ -247,12 +252,36 @@
     return { x: 0, y: 0, width: canvasWidth(), height: canvasHeight() };
   }
 
+  // The stage covers the base media plus any area the crop viewport reaches into, so overlays
+  // dragged into the extended background stay visible on screen.
+  function stageExtent() {
+    const bounds = overlayBounds();
+    return {
+      x: bounds.minX,
+      y: bounds.minY,
+      width: Math.max(1, bounds.maxX - bounds.minX),
+      height: Math.max(1, bounds.maxY - bounds.minY)
+    };
+  }
+
   function syncCanvasSize() {
     if (!state.base) return;
-    const width = canvasWidth();
-    const height = canvasHeight();
-    if (dom.stageCanvas.width !== width) dom.stageCanvas.width = width;
-    if (dom.stageCanvas.height !== height) dom.stageCanvas.height = height;
+    const extent = stageExtent();
+    if (dom.stageCanvas.width !== extent.width) dom.stageCanvas.width = extent.width;
+    if (dom.stageCanvas.height !== extent.height) dom.stageCanvas.height = extent.height;
+  }
+
+  // Places the stage bitmap over the shell, offset by the part of the extent above/left of the canvas.
+  function updateStageCanvasBox() {
+    if (!state.base) return;
+    syncCanvasSize();
+    const extent = stageExtent();
+    const scaleX = parseFloat(dom.canvasShell.style.width) / canvasWidth() || 1;
+    const scaleY = parseFloat(dom.canvasShell.style.height) / canvasHeight() || 1;
+    dom.stageCanvas.style.left = `${extent.x * scaleX}px`;
+    dom.stageCanvas.style.top = `${extent.y * scaleY}px`;
+    dom.stageCanvas.style.width = `${Math.max(1, extent.width * scaleX)}px`;
+    dom.stageCanvas.style.height = `${Math.max(1, extent.height * scaleY)}px`;
   }
 
   function isTypingTarget(target) {
@@ -970,8 +999,9 @@
   function renderPreview() {
     if (!state.base) return;
     const time = activeTime();
-    previewCtx.clearRect(0, 0, canvasWidth(), canvasHeight());
-    drawScene(previewCtx, time);
+    const extent = stageExtent();
+    previewCtx.clearRect(0, 0, extent.width, extent.height);
+    drawScene(previewCtx, time, extent);
     updateFrameReadout(time);
     updateFramePlayhead(time);
   }
@@ -1163,13 +1193,15 @@
       : '';
   }
 
-  // Draws the crop frame over the stage: everything outside it stays visible but greyed out,
+  // Draws the crop frame over the stage: the parts of the media outside it stay visible but dimmed,
   // and the part of the viewport that reaches past the canvas shows the background color.
   function updateCropFrame() {
+    updateStageCanvasBox();
     const cropping = Boolean(state.viewport) && Boolean(state.base);
     if (!cropping) {
       dom.cropFrame.hidden = true;
-      dom.cropBackdrop.hidden = true;
+      dom.cropDim.hidden = true;
+      dom.cropCenterDot.hidden = true;
       for (const dot of dom.extendDots) {
         dot.style.left = '';
         dot.style.top = '';
@@ -1187,16 +1219,19 @@
     const height = Math.max(1, state.viewport.height * scaleY);
 
     dom.cropFrame.hidden = false;
-    dom.cropBackdrop.hidden = false;
     dom.cropFrame.style.left = `${left}px`;
     dom.cropFrame.style.top = `${top}px`;
     dom.cropFrame.style.width = `${width}px`;
     dom.cropFrame.style.height = `${height}px`;
-    dom.cropBackdrop.style.left = `${left}px`;
-    dom.cropBackdrop.style.top = `${top}px`;
-    dom.cropBackdrop.style.width = `${width}px`;
-    dom.cropBackdrop.style.height = `${height}px`;
-    dom.cropBackdrop.style.backgroundColor = state.background;
+    updateCropDim(left, top, width, height, scaleX, scaleY);
+
+    // A dot in the middle of the viewport helps line it up while it is being dragged around.
+    const moving = Boolean(state.drag) && state.drag.mode === 'crop-move';
+    dom.cropCenterDot.hidden = !moving;
+    if (moving) {
+      dom.cropCenterDot.style.left = `${left + width / 2}px`;
+      dom.cropCenterDot.style.top = `${top + height / 2}px`;
+    }
 
     // The movers follow the crop frame so the same dots resize the viewport while cropping.
     const moverPositions = {
@@ -1217,6 +1252,45 @@
       dot.style.right = 'auto';
       dot.style.bottom = 'auto';
     }
+  }
+
+  // Dims the parts of the stage content that sit outside the viewport with four strips clamped to
+  // the content bounds, so the empty stage around the content keeps its own colour.
+  function updateCropDim(left, top, width, height, scaleX, scaleY) {
+    const extent = stageExtent();
+    const areaLeft = extent.x * scaleX;
+    const areaTop = extent.y * scaleY;
+    const areaWidth = extent.width * scaleX;
+    const areaHeight = extent.height * scaleY;
+    const areaRight = areaLeft + areaWidth;
+    const areaBottom = areaTop + areaHeight;
+    const viewLeft = clamp(left, areaLeft, areaRight);
+    const viewRight = clamp(left + width, areaLeft, areaRight);
+    const viewTop = clamp(top, areaTop, areaBottom);
+    const viewBottom = clamp(top + height, areaTop, areaBottom);
+
+    dom.cropDim.hidden = false;
+    dom.cropDim.style.left = `${areaLeft}px`;
+    dom.cropDim.style.top = `${areaTop}px`;
+    dom.cropDim.style.width = `${areaWidth}px`;
+    dom.cropDim.style.height = `${areaHeight}px`;
+    const parts = dom.cropDimParts;
+    setCropDimPart(parts.top, 0, 0, areaWidth, viewTop - areaTop);
+    setCropDimPart(parts.bottom, 0, viewBottom - areaTop, areaWidth, areaBottom - viewBottom);
+    setCropDimPart(parts.left, 0, viewTop - areaTop, viewLeft - areaLeft, viewBottom - viewTop);
+    setCropDimPart(parts.right, viewRight - areaLeft, viewTop - areaTop, areaRight - viewRight, viewBottom - viewTop);
+  }
+
+  function setCropDimPart(element, left, top, width, height) {
+    if (width <= 0.5 || height <= 0.5) {
+      element.hidden = true;
+      return;
+    }
+    element.hidden = false;
+    element.style.left = `${left}px`;
+    element.style.top = `${top}px`;
+    element.style.width = `${width}px`;
+    element.style.height = `${height}px`;
   }
 
   function setViewport(viewport) {
@@ -1267,16 +1341,21 @@
     const availableHeight = Math.max(20, viewport.clientHeight - padY);
     const width = canvasWidth();
     const height = canvasHeight();
-    // Leave room around the canvas so the crop can reach past its edges.
-    const marginX = Math.min(STAGE_MARGIN, availableWidth * 0.12);
-    const marginY = Math.min(STAGE_MARGIN, availableHeight * 0.12);
+    // Fit the stage to the base media plus whatever the crop reaches into, so an expanded crop
+    // stays visible; a little slack is kept around it for the edge movers.
+    const extent = stageExtent();
+    const slackX = Math.min(STAGE_MARGIN, availableWidth * 0.12);
+    const slackY = Math.min(STAGE_MARGIN, availableHeight * 0.12);
     const scale = Math.min(
-      Math.max(20, availableWidth - marginX * 2) / width,
-      Math.max(20, availableHeight - marginY * 2) / height
+      Math.max(20, availableWidth - slackX * 2) / extent.width,
+      Math.max(20, availableHeight - slackY * 2) / extent.height
     );
-    state.cropMargin = { x: scale > 0 ? marginX / scale : 0, y: scale > 0 ? marginY / scale : 0 };
     dom.canvasShell.style.width = `${Math.max(1, width * scale)}px`;
     dom.canvasShell.style.height = `${Math.max(1, height * scale)}px`;
+    // Centre the whole stage extent rather than only the base media.
+    const shiftX = (width / 2 - (extent.x + extent.width / 2)) * scale;
+    const shiftY = (height / 2 - (extent.y + extent.height / 2)) * scale;
+    dom.canvasShell.style.transform = shiftX || shiftY ? `translate(${shiftX}px, ${shiftY}px)` : '';
     // Zoomed-in small GIFs look best with crisp pixels instead of browser blur.
     dom.stageCanvas.style.imageRendering = scale > 1.5 ? 'pixelated' : 'auto';
     updateSelectionBox();
@@ -1391,18 +1470,6 @@
     overlay.y = Math.round(newCenterY - overlay.height / 2);
   }
 
-  // The crop can reach into the margin around the canvas so it always stays reachable.
-  function cropBounds() {
-    const marginX = Math.floor(state.cropMargin.x);
-    const marginY = Math.floor(state.cropMargin.y);
-    return {
-      minX: -marginX,
-      minY: -marginY,
-      maxX: canvasWidth() + marginX,
-      maxY: canvasHeight() + marginY
-    };
-  }
-
   // Overlays may sit anywhere on the canvas or in the background space the crop reaches into.
   function overlayBounds() {
     let minX = 0;
@@ -1429,38 +1496,36 @@
     if (created) {
       showToast('The rendered GIF uses the bordered area. Drag the canvas to move it, or drag the dots to resize it.', 'info');
     }
+    if (!state.drag) layoutStage();
     updateCropUI();
     updateStageMeta();
     renderPreview();
   }
 
-  // Resizes the crop from one edge, or from a corner when the side names two edges.
-  function resizeViewportEdges(original, bounds, side, dx, dy) {
+  // Resizes the crop from one edge, or from a corner when the side names two edges. The crop can
+  // grow past the base media without a limit; the stage zooms out to fit once the drag ends.
+  function resizeViewportEdges(original, side, dx, dy) {
     let left = original.x;
     let top = original.y;
     let right = original.x + original.width;
     let bottom = original.y + original.height;
 
     if (side.includes('e')) {
-      const min = left + MIN_VIEWPORT_SIZE;
-      right = clamp(Math.round(right + dx), min, Math.max(min, Math.min(bounds.maxX, left + MAX_CANVAS_SIDE)));
+      right = Math.max(left + MIN_VIEWPORT_SIZE, Math.round(right + dx));
     } else if (side.includes('w')) {
-      const max = right - MIN_VIEWPORT_SIZE;
-      left = clamp(Math.round(left + dx), Math.min(max, Math.max(bounds.minX, right - MAX_CANVAS_SIDE)), max);
+      left = Math.min(right - MIN_VIEWPORT_SIZE, Math.round(left + dx));
     }
     if (side.includes('s')) {
-      const min = top + MIN_VIEWPORT_SIZE;
-      bottom = clamp(Math.round(bottom + dy), min, Math.max(min, Math.min(bounds.maxY, top + MAX_CANVAS_SIDE)));
+      bottom = Math.max(top + MIN_VIEWPORT_SIZE, Math.round(bottom + dy));
     } else if (side.includes('n')) {
-      const max = bottom - MIN_VIEWPORT_SIZE;
-      top = clamp(Math.round(top + dy), Math.min(max, Math.max(bounds.minY, bottom - MAX_CANVAS_SIDE)), max);
+      top = Math.min(bottom - MIN_VIEWPORT_SIZE, Math.round(top + dy));
     }
 
     return { x: left, y: top, width: right - left, height: bottom - top };
   }
 
   // Resizes the crop from a corner while keeping the aspect ratio it had when the drag started.
-  function resizeViewportCorner(original, bounds, side, dx, dy) {
+  function resizeViewportCorner(original, side, dx, dy) {
     const growsRight = side.includes('e');
     const growsDown = side.includes('s');
     const anchorX = growsRight ? original.x : original.x + original.width;
@@ -1471,12 +1536,8 @@
     let height = Math.max(MIN_VIEWPORT_SIZE, growsDown ? original.height + dy : original.height - dy);
     if (width / height > ratio) width = height * ratio;
     else height = width / ratio;
-
-    const maxWidth = Math.max(MIN_VIEWPORT_SIZE, growsRight ? bounds.maxX - anchorX : anchorX - bounds.minX);
-    const maxHeight = Math.max(MIN_VIEWPORT_SIZE, growsDown ? bounds.maxY - anchorY : anchorY - bounds.minY);
-    const limit = Math.min(1, maxWidth / width, maxHeight / height);
-    width = clamp(Math.round(width * limit), MIN_VIEWPORT_SIZE, MAX_CANVAS_SIDE);
-    height = clamp(Math.round(width / ratio), MIN_VIEWPORT_SIZE, MAX_CANVAS_SIDE);
+    width = Math.max(MIN_VIEWPORT_SIZE, Math.round(width));
+    height = Math.max(MIN_VIEWPORT_SIZE, Math.round(width / ratio));
 
     return {
       x: growsRight ? anchorX : anchorX - width,
@@ -1495,12 +1556,11 @@
       const dx = (event.clientX - drag.startClient.x) / drag.startScale;
       const dy = (event.clientY - drag.startClient.y) / drag.startScale;
       const original = drag.originalViewport;
-      const bounds = cropBounds();
       const side = drag.side;
       const corner = side.length === 2;
       let next = corner && event.shiftKey
-        ? resizeViewportCorner(original, bounds, side, dx, dy)
-        : resizeViewportEdges(original, bounds, side, dx, dy);
+        ? resizeViewportCorner(original, side, dx, dy)
+        : resizeViewportEdges(original, side, dx, dy);
       if (event.shiftKey) {
         setSnapGuides(null, null);
       } else {
@@ -1517,7 +1577,6 @@
       const dx = (event.clientX - drag.startClient.x) / drag.startScale;
       const dy = (event.clientY - drag.startClient.y) / drag.startScale;
       const original = drag.originalViewport;
-      const bounds = cropBounds();
       let x = Math.round(original.x + dx);
       let y = Math.round(original.y + dy);
       let guideX = null;
@@ -1531,11 +1590,7 @@
         guideY = snapped.guideY;
       }
       setSnapGuides(guideX, guideY);
-      applyCrop({
-        ...original,
-        x: clamp(x, bounds.minX, Math.max(bounds.minX, bounds.maxX - original.width)),
-        y: clamp(y, bounds.minY, Math.max(bounds.minY, bounds.maxY - original.height))
-      });
+      applyCrop({ ...original, x, y });
       return;
     }
 
@@ -1558,7 +1613,8 @@
     const dx = point.x - drag.start.x;
     const dy = point.y - drag.start.y;
     const bounds = overlayBounds();
-    // Snapping to the canvas centres and edges is on unless Shift is held (or the overlay is rotated).
+    const snapTargets = overlaySnapTargets();
+    // Snapping to the output centre and the base media edges is on unless Shift is held (or the overlay is rotated).
     const scale = dom.canvasShell.getBoundingClientRect().width / canvasWidth() || 1;
     const snapping = !event.shiftKey && normalizeRotation(drag.original.rotation || 0) === 0;
 
@@ -1568,7 +1624,7 @@
       let guideX = null;
       let guideY = null;
       if (snapping) {
-        const snapped = snapRectMove(x, y, overlay.width, overlay.height, SNAP_THRESHOLD_PX / scale);
+        const snapped = snapRectMove(x, y, overlay.width, overlay.height, SNAP_THRESHOLD_PX / scale, snapTargets);
         x = snapped.x;
         y = snapped.y;
         guideX = snapped.guideX;
@@ -1580,7 +1636,7 @@
     } else {
       resizeOverlay(overlay, drag.original, drag.direction, dx, dy, bounds);
       if (snapping) {
-        const guides = snapOverlayResize(overlay, drag.direction, SNAP_THRESHOLD_PX / scale);
+        const guides = snapOverlayResize(overlay, drag.direction, SNAP_THRESHOLD_PX / scale, snapTargets);
         setSnapGuides(guides.guideX, guides.guideY);
       } else {
         setSnapGuides(null, null);
@@ -1601,6 +1657,8 @@
     window.removeEventListener('pointermove', onDragMove);
     window.removeEventListener('pointerup', onDragEnd);
     window.removeEventListener('pointercancel', onDragEnd);
+    // Re-fit the stage now that the crop stopped changing, so an expanded crop stays on screen.
+    layoutStage();
   }
 
   function canvasSnapTargets() {
@@ -1623,9 +1681,22 @@
     return best;
   }
 
+  // Snap lines for an overlay: the base media edges plus the edges and centre of the output, which
+  // is the crop viewport when one is active instead of the base media.
+  function overlaySnapTargets() {
+    const view = getOutputView();
+    return {
+      x: uniqueValues([0, canvasWidth(), view.x, view.x + view.width / 2, view.x + view.width]),
+      y: uniqueValues([0, canvasHeight(), view.y, view.y + view.height / 2, view.y + view.height])
+    };
+  }
+
+  function uniqueValues(values) {
+    return values.filter((value, index) => values.indexOf(value) === index);
+  }
+
   // Snaps the nearest edge or centre of a rect to the canvas centre lines / edges.
-  function snapRectMove(x, y, width, height, threshold) {
-    const targets = canvasSnapTargets();
+  function snapRectMove(x, y, width, height, threshold, targets = canvasSnapTargets()) {
     let nextX = x;
     let nextY = y;
     let guideX = null;
@@ -1715,8 +1786,7 @@
   }
 
   // Snaps only the edges the resize handles are dragging.
-  function snapOverlayResize(overlay, direction, threshold) {
-    const targets = canvasSnapTargets();
+  function snapOverlayResize(overlay, direction, threshold, targets = canvasSnapTargets()) {
     const minWidth = overlay.type === 'text' ? MIN_TEXT_SIZE : MIN_IMAGE_SIZE;
     const minHeight = overlay.type === 'text' ? MIN_TEXT_SIZE : MIN_IMAGE_SIZE;
     let guideX = null;
@@ -1787,6 +1857,7 @@
     event.preventDefault();
     document.body.style.cursor = 'move';
     dom.stageCanvas.style.cursor = 'move';
+    updateCropFrame();
     window.addEventListener('pointermove', onDragMove);
     window.addEventListener('pointerup', onDragEnd);
     window.addEventListener('pointercancel', onDragEnd);
@@ -3928,7 +3999,7 @@
 
   function sampleColorFromScene(clientX, clientY) {
     if (!state.base) return null;
-    const rect = dom.canvasShell.getBoundingClientRect();
+    const rect = dom.stageCanvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
     if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
 

@@ -233,18 +233,36 @@ svg {
   background: var(--accent);
 }
 
-.crop-backdrop {
-  position: absolute;
-  z-index: 0;
-  pointer-events: none;
-  background-color: #ffffff;
-}
-
 .crop-frame {
   position: absolute;
   z-index: 3;
   border: 2px solid var(--accent);
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 0 0 9999px rgba(128, 132, 142, 0.62);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+/* Dims only the parts of the image that sit outside the crop, leaving the empty stage untouched. */
+.crop-dim {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.crop-dim-part {
+  position: absolute;
+  background: rgba(130, 136, 150, 0.34);
+}
+
+/* Shown while the crop is being dragged so it can be lined up with the snap guides. */
+.crop-center-dot {
+  position: absolute;
+  z-index: 4;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0 6px rgba(111, 124, 255, 0.55);
   pointer-events: none;
 }
 
@@ -277,7 +295,9 @@ svg {
 }
 
 #stageCanvas {
-  position: relative;
+  position: absolute;
+  left: 0;
+  top: 0;
   z-index: 1;
   display: block;
   width: 100%;
