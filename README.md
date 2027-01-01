@@ -66,6 +66,8 @@ Keyboard shortcuts are ignored while typing in an input or textarea.
 
 All paths are relative and `.nojekyll` is included, so no build or workflow is needed.
 
+GitHub Pages caches static JS/CSS for several hours. Asset links in `index.html` include a version query string; bump it when updating files so browsers fetch the new version instead of using the cached one. If a device still shows an old version immediately after a deploy, hard refresh (`Ctrl+F5`) to clear the old `app.js`.
+
 ## Files
 
 ```text
